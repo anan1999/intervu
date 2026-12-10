@@ -73,7 +73,8 @@ def main():
         try:
             core.call("config",provider=args.provider,url=args.url,model=args.model)
             practice=core.call("prepare",resume=profile["resume"],job=profile["job"])
-            assert re.search(r"[\u4e00-\u9fff]",practice) and re.search(r"camera|pipeline|latency",practice,re.I),practice
+            quotes=[line.removeprefix("履歷原句　") for line in practice.splitlines() if line.startswith("履歷原句　")]
+            assert len(quotes)==3 and all(q and q in profile["resume"] for q in quotes),practice
             meeting=core.call("start",**profile)
             for segment in segments:
                 started=time.monotonic()
