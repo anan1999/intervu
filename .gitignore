@@ -18,4 +18,7 @@ __pycache__/
 replay.json
 draft.json
 rehearsals/
+realtime-replay/
+provider.json
+audio-check.json
 /private/

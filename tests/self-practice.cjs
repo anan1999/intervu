@@ -48,3 +48,33 @@ test("Exact source lines retain decimals and punctuation",()=>{
  assert.throws(()=>selection("null",rows,["en"]));
  assert.throws(()=>selection('{"id":99,"en":"test"}',rows,["en"]));
 });
+
+test("A long session resumes, follows the latest answer and coaches from any round",async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-long-practice-"));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ async function request(op,{evidence}){
+  if(op==="rehearseQuestion")return "What did you review?";
+  if(op==="rehearseTranslation")return "你核對了什麼？";
+  const rows=evidence.sentences;
+  if(op==="candidateCoach"){
+   assert.equal(rows.length,20);
+   return JSON.stringify({id:3,reasonEn:"Describe your check.",reasonZh:"說明核對方式。",drillEn:"Name the input.",drillZh:"說出輸入資料。"});
+  }
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].turnId,evidence.questions.length*2);
+  return JSON.stringify({id:rows[0].id,en:"What did you review after step "+evidence.questions.length+"?",zh:"接下來呢？"});
+ }
+ const run=(op,p={})=>handle(op,p,{root,request});
+ let d=await run("selfBegin",{resume:"A synthetic résumé.",job:"Test role.",targetRounds:20});
+ for(let i=1;i<=20;i++){
+  if(i===13){d=await run("selfLoad");assert.equal(d.targetRounds,20);}
+  const text="I reviewed sample "+i+".";
+  assert.equal(d.round,i);
+  d=await run("selfConfirm",{uuid:d.uuid,round:i,text});
+  if(i<20)assert.equal(d.turns.at(-1).anchor,text);
+ }
+ const replay=await read(root,d.id);
+ assert.equal(replay.turns.length,40);
+ assert.equal(replay.meeting.coach.quote,"I reviewed sample 3.");
+ assert.deepEqual(replay.turns.map(t=>t.id),Array.from({length:40},(_,i)=>i+1));
+});

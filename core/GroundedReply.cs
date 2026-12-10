@@ -36,12 +36,12 @@ internal static class GroundedReply
     {
         var input=JsonSerializer.Serialize(new{resume=passages,job,dialogue,question});
         var raw=await model.Ask(Instructions,input,480,ct);
-        var reply=Validate(raw,resume,passages);
+        var reply=Validate(raw,resume,passages,question);
         if(Regex.IsMatch(question,@"(?:prov(?:e|es)|establish|demonstrate).{0,70}(?:caus|responsible|resulted)|(?:證明|证明).{0,40}(?:導致|造成|导致|因果)",RegexOptions.IgnoreCase))
             return reply with {Text="The measured difference alone does not establish a cause. "+reply.Text};
         return reply;
     }
-    internal static VerifiedReply Validate(string raw,string resume,string[] passages)
+    internal static VerifiedReply Validate(string raw,string resume,string[] passages,string question)
     {
         List<Citation> refs=[];
         string next="validation",proposal="";
@@ -77,8 +77,11 @@ internal static class GroundedReply
             return "My résumé records “"+s+"”.";
         }).ToList();
         if(parts.Count==0)parts.Add("I'd want to verify the supporting evidence before giving a specific result.");
-        if(proposal.Length>0)parts.Add(proposal);
-        else if(Next[next].Length>0)parts.Add(Next[next]);
+        bool forward=Regex.IsMatch(question,@"\b(?:would|should|will|could|next|if)\b|下一步|接下來|如果|若是|如何決定|會怎",RegexOptions.IgnoreCase);
+        if(forward||refs.Count==0){
+            if(proposal.Length>0)parts.Add(proposal);
+            else if(forward&&Next[next].Length>0)parts.Add(Next[next]);
+        }
         return new(string.Join(" ",parts),refs,next);
     }
 }

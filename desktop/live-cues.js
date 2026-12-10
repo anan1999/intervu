@@ -16,8 +16,8 @@ function resumeCue(question,resume){
  const terms=new Set(question.toLowerCase().match(/[a-z]{3,}|[\u3400-\u9fff]{2}/g)||[]);
  const stop=new Set("the did how you your what which was were does can with for and why every from before after that this have use could would".split(" "));
  const topics=interviewTopics.filter(p=>p.test(question));let best="",high=0;
- for(const {segment} of new Intl.Segmenter("zh",{granularity:"sentence"}).segment(resume)){
-  const s=segment.trim(),lower=s.toLowerCase();if(!s||s.length>550)continue;
+ for(const s of resumeSentences(resume)){
+  const lower=s.toLowerCase();if(!s||s.length>550)continue;
   let score=topics.filter(p=>p.test(s)).length*2;
   for(const term of terms)if(!stop.has(term)&&lower.includes(term))score++;
   if(/多少|how many|how much|median|中位/i.test(question)&&score>0&&/\d/.test(s))score+=3;
@@ -29,6 +29,110 @@ function priorTurns(them){
  const turns=state.rows.filter(t=>t.id!==them?.id&&t.role==="interviewer").slice(-8).reverse();
  if(!turns.length)return "";
  return pane(bi("先前的問題與回答","Earlier questions and answers"),turns.map(t=>'<article class="history-line"><small>'+clock(t.ms)+'</small><p>'+esc(t.text)+'</p><p class="prior-translation">'+esc(t.translation)+'</p><p class="prior-answer">'+esc(t.answer)+'</p></article>').join(""));
+}
+
+// A quick answer must fill the requested slot with a unique, verbatim résumé sentence.
+// General lexical matches remain excerpts. No completion request runs in this path.
+const quickFacts=[
+ {
+  question:/^(?:(?:which|what) (?:field|key|identifier) did you (?:use to (?:match|compare)|(?:match|compare)(?: to (?:find|identify))?) (?:the )?(?:duplicate )?invoices|你(?:是)?用哪(?:一)?個(?:欄位|鍵值)(?:比對|核對)(?:重複的?)?發票)$/i,
+  source:/^(?:I (?:matched|compared) (?:the )?invoice (?:numbers?|identifiers?|codes?)(?: (?:across|in) both files)?|I (?:matched|compared) invoices (?:by|using) (?:the )?[\w -]{1,36}(?:number|identifier|code)|我用[\u3400-\u9fff]{1,12}(?:編號|識別碼)(?:比對|核對)發票)[.!。]$/i
+ },{
+  question:/^(?:who|which (?:team|role)) signed off(?: on the release)?$|^(?:誰|哪個團隊)(?:簽核|核准)(?:這次)?(?:發布|上線)$/i,
+  source:/^(?:The (?:[\w-]+ ){0,3}(?:owner|lead|team|manager|director) signed off(?: on the release)?|(?:[\u3400-\u9fff]{1,8})(?:團隊|主管|負責人)(?:簽核|核准)(?:這次)?(?:發布|上線))[.!。]$/i
+ },{
+  question:/^who reviewed (?:the )?discrepancies with you$|^誰和你(?:一起)?核對(?:這些)?差異$/i,
+  source:/^(?:I reviewed (?:the )?discrepancies with (?:the |our )?[\w -]{1,45}(?:team|manager|director)|我和[\u3400-\u9fff]{1,12}(?:團隊|主管)(?:一起)?核對差異)[.!。]$/i
+ },{
+  question:/^(?:(?:how many|what number of) (?:recorded |camera )*(?:clips|videos) did you (?:use|replay)|你(?:重播|使用|用了|重播了)(?:多少|幾)段(?:影片|錄影))$/i,
+  source:/^(?:I (?:replayed|used) (?:the same )?\d+ (?:recorded |camera )*(?:clips|videos)(?: (?:for|in) (?:each|every) (?:test )?run)?|我(?:使用|重播)了?\d+段(?:相機)?影片)[.!。]$/i
+ },{
+  question:/^(?:what timestamps did you (?:collect|log)(?: in (?:that|the) replay)?|你(?:記錄|收集)了?哪些時間戳)$/i,
+  source:/^(?:I (?:logged|collected) (?:the )?[\w-]+ and [\w-]+ timestamps(?: for (?:each|every) frame)?|我(?:記錄|收集)了?[\u3400-\u9fff]{1,15}和[\u3400-\u9fff]{1,15}時間戳)[.!。]$/i
+ },{
+  question:/^(?:which latency statistic did you report and what were the values|what (?:was|were) the median latency(?: values)?|(?:中位數延遲|延遲中位數)是多少)$/i,
+  source:/^(?:Median latency was \d+(?:\.\d+)? (?:ms|milliseconds)(?: in the baseline and \d+(?:\.\d+)? (?:ms|milliseconds) in the repeat run)?|延遲中位數為\d+(?:\.\d+)?毫秒)[.!。]$/i
+ },{
+  question:/^(?:how did you (?:test|verify|validate) (?:the )?rollback|你(?:怎麼|如何)(?:測試|驗證)回滾)$/i,
+  source:/^(?:I (?:rehearsed|tested|verified|validated) (?:the )?rollback in [\w-]+|我在[\u3400-\u9fff]{1,8}環境(?:演練|驗證|測試)回滾)[.!。]$/i
+ }
+];
+const sentenceSplitter=new Intl.Segmenter("zh",{granularity:"sentence"});
+let cachedResume,profileSentences=[];
+function resumeSentences(resume){
+ if(resume!==cachedResume){
+  cachedResume=resume;
+  profileSentences=resume.split(/\r?\n/).flatMap(line=>Array.from(sentenceSplitter.segment(line),s=>s.segment.trim()).filter(Boolean));
+ }
+ return profileSentences;
+}
+function questionKey(text){
+ return text.normalize("NFKC").toLowerCase().trim().replace(/[.?？！。!]+$/u,"").replace(/[’]/g,"'").replace(/\s+/g," ").trim();
+}
+function availableCards(){
+ const bank=state.quickCards;
+ return bank&&bank.resume===state.resume&&bank.job===state.job?bank.cards:[];
+}
+function eligibleQuote(quote){
+ return quote.length>0&&quote.length<=240&&resumeSentences(state.resume).includes(quote)&&
+  !/\b(?:caus\w*|because|due to|led to|resulted in|saved?|cut|reduc\w*|improv\w*|thanks to)\b|導致|造成|因此|使得|下降了|提升|降低/i.test(quote);
+}
+function addQuickCard(question,quote){
+ question=question.trim();quote=quote.trim();
+ if(question.length<4||question.length>250||!quote||quote.length>240||!resumeSentences(state.resume).includes(quote))
+  throw Error(bi("請輸入問題，並貼上一句完整的履歷原文（最多 240 字）。","Enter a question and one complete résumé sentence, up to 240 characters."));
+ if(!eligibleQuote(quote))
+  throw Error(bi("請選單純描述觀察或做法的原句。","Choose a sentence that states an observation or a method."));
+ const cards=availableCards().filter(c=>questionKey(c.question)!==questionKey(question));
+ if(cards.length>=50)throw Error(bi("這次準備最多可存 50 題。","This preparation supports up to 50 questions."));
+ state.quickCards={resume:state.resume,job:state.job,cards:[...cards,{question,quote}]};
+}
+function practiceSuggestions(){
+ const prep=state.practice;
+ if(!prep||prep.resume!==state.resume||prep.job!==state.job)return "";
+ const cards=availableCards(),saved=q=>cards.some(c=>questionKey(c.question)===questionKey(q));
+ return pane(T("面談前練習"),prep.cards.map((c,i)=>'<article><h3>'+esc(c.question)+'</h3><blockquote>'+esc(c.quote)+'</blockquote>'+
+  (saved(c.question)?'<p>'+bi("已儲存短答","Opening line saved")+'</p>':eligibleQuote(c.quote)?btn("practice-card-"+i,bi("我確認這句能回答此題","Use this sentence as my answer")):"")+'</article>').join(""));
+}
+function quickCardEditor(){
+ const cards=availableCards();
+ return '<details><summary>'+bi("準備自己的即時短答","Prepare your own opening lines")+'</summary><p>'+
+  bi("遇到同一句提問，就顯示你選的履歷原句。可用中文或英文設題，保留到關閉 Desk 為止。","When the same question comes up, Desk shows your chosen résumé sentence. Add questions in either language. They stay available until you close Desk.")+'</p>'+
+  '<label>'+bi("預期問題","Expected question")+'<input id="card-question" maxlength="250"></label>'+
+  '<label>'+bi("履歷中的完整原句","One complete sentence from your résumé")+'<textarea id="card-quote" maxlength="240"></textarea></label>'+
+  btn("card-add",bi("儲存短答","Save opening line"))+cards.map((c,i)=>'<article><p>'+esc(c.question)+'</p><blockquote>'+esc(c.quote)+'</blockquote>'+btn("card-remove-"+i,bi("移除","Remove"))+'</article>').join("")+'</details>';
+}
+function quickAnswer(question,resume){
+ if(!question||!resume)return "";
+ const card=availableCards().find(c=>questionKey(c.question)===questionKey(question));
+ if(card&&resume===state.quickCards.resume)return card.quote;
+ // Only accept fully matched question forms. Unrecognised qualifiers, actions,
+ // negation, different units and tied source sentences fall through to the model.
+ const q=question.split(/\bI meant\b|我的意思是|我是問/i).at(-1).trim()
+   .replace(/^(?:moving on to releases,?\s*|接著聊相機測試[。，]\s*)/i,"")
+   .replace(/[,，]/g," ").replace(/[.?？！。!]+$/u,"").replace(/\s+/g," ").trim();
+ const fact=quickFacts.find(f=>f.question.test(q));
+ if(!fact)return "";
+ const lines=resumeSentences(resume);
+ const candidates=lines.filter(s=>s.length<=190&&fact.source.test(s)&&
+    !/\b(?:not|never|no|instead|without|except|because)\b|沒|未|並非|不含|不曾/i.test(s));
+ const unique=new Set(candidates);
+ if(unique.size!==1)return "";
+ const line=candidates[0];
+ const qualifiers=[/camera|相機/i,/recorded|錄製/i,/release|發布|上線/i];
+ if(qualifiers.some(scope=>scope.test(q)&&!scope.test(line)))return "";
+ // A second measurement may be worded differently or belong to another project.
+ // Treat it as ambiguous even if it doesn't have the expected sentence structure.
+ const numericTopic=/clips?|videos?|影片|錄影/i.test(q)?/clips?|videos?|影片|錄影/i:
+   /latency|延遲/i.test(q)?/latency|延遲/i:null;
+ if(numericTopic&&lines.some(other=>other!==line&&numericTopic.test(other)&&/\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|dozen)\b|[一二三四五六七八九十]段/i.test(other)))return "";
+ return line;
+}
+function quickPanel(them){
+ const partial=state.partial;
+ const answer=partial?(partial.type==="captionEnd"?partial.quickAnswer:""):them?.quickAnswer;
+ if(!answer)return "";
+ return '<p class="labels">'+(partial?bi("可先這樣說 · 等待逐字稿確認","Opening line · transcript pending"):bi("可先這樣說 · 履歷原句","Opening line · résumé wording"))+'</p><blockquote id="quick-answer">'+esc(answer)+'</blockquote>';
 }
 function liveCue(them){
  const partial=state.partial;

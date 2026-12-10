@@ -6,3 +6,73 @@
 .pane blockquote{margin:1rem 0;padding:.75rem 1rem;border-inline-start:3px solid #397469;background:#eef5f1;color:#1d3932;overflow-wrap:anywhere}
 .history-line mark{background:#faebad;color:#243628}.history-line p,.coach-quote{white-space:pre-wrap;overflow-wrap:anywhere}
 [data-action=self-record]{align-self:center}.pane h3{line-height:1.5}.sidebar button{white-space:normal;text-align:start}
+.pane label.rt-check{display:flex;align-items:center;gap:.65rem;margin:.5rem 0}.pane .rt-check input[type=checkbox]{width:1.1rem;height:1.1rem;margin:0}
+.rt-live + .pane.answer{display:none}.rt-live .suggest{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.rt-live small{color:var(--muted)}
+.rt-reader{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+
+/* Windows desktop reading scale. The answer size is independent of navigation and captions. */
+body.desk {
+  --type-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  --type-zh: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  --cue-size: 1.375rem;
+  --bg: #f3f5f7;
+  --ink: #172938;
+  --muted: #4c6071;
+  --line: #d3dce3;
+  font: 400 1rem/1.55 var(--type-ui);
+}
+body[data-cue-size="small"] { --cue-size: 1.125rem; }
+body[data-cue-size="large"] { --cue-size: 1.75rem; }
+.desk .mast { margin-bottom: 1rem; }
+.desk .mast h1 { font: 600 1.75rem/1.32 var(--type-ui); letter-spacing: 0; }
+.desk .mast p, .desk .sidebar nav button { font-size: .9375rem; }
+.desk .pane h2 { font: 600 1.125rem/1.45 var(--type-ui); }
+.desk .question h2.quote, .desk #live-caption {
+  margin: .65rem 0 .4rem; max-width: 65ch;
+  font: 500 1.1875rem/1.55 var(--type-ui); letter-spacing: 0; text-wrap: wrap;
+}
+.desk .question .zh { font: 400 1rem/1.65 var(--type-ui); color: var(--muted); }
+.desk .question { border-top: 1px solid var(--line); }
+.desk .labels, .desk .top, .desk .rt-live small { font-size: .875rem; letter-spacing: 0; }
+.desk .rt-live {
+  padding: 1.15rem 1.35rem; color: #142f3b; background: #fff;
+  border: 1px solid #aec9c4; border-top: 3px solid #247667;
+}
+.desk .rt-live h2 { margin-bottom: .35rem; }
+.desk .rt-live .suggest, .desk #reading-cue, .desk #realtime-cue {
+  max-width: 56ch; margin: .55rem 0; color: #132f39;
+  font: 500 var(--cue-size)/1.58 var(--type-ui); letter-spacing: 0;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+.desk .rt-live button { padding: .35rem .75rem; min-height: 2.25rem; font-size: .875rem; }
+.rt-live [hidden] { display: none !important; }
+.rt-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; column-gap: 1rem; row-gap: .35rem;
+}
+.desk .rt-toolbar h2 { margin: 0; }
+.desk .rt-toolbar label { display: inline-flex; align-items: center; gap: .4rem; font-size: .875rem; color: var(--muted); }
+.desk .rt-toolbar select { width: auto; min-height: 2.25rem; margin: 0; padding: .3rem .55rem; font-weight: 400; }
+.rt-primary { padding-top: .75rem; }
+#reading-cue:has([data-status="done"]), #reading-cue:not(:has(#realtime-cue)), .rt-latest-slot:has([data-status="done"]) { text-wrap: balance; }
+.rt-primary h3, .rt-next h3 { margin: .25rem 0 .35rem; }
+#reading-label, #followup-label { color: #245d51; font-size: .875rem; font-weight: 600; }
+.rt-next {
+  margin-top: .8rem; padding: .8rem 1rem; border: 1px solid #c9dce6;
+  border-radius: .4rem; background: #f1f6fa;
+}
+#followup-label { color: #255779; }
+.desk .rt-next #realtime-cue { font-size: max(1rem, calc(var(--cue-size) - .125rem)); color: #173f58; }
+#take-cue { background: #155883; border-color: #155883; color: #fff; }
+#take-cue:hover { background: #104668; }
+.rt-primary #keep-cue { color: #255c50; }
+.desk .pane :is(button,select):focus-visible { outline: 3px solid #0962a6; outline-offset: 2px; }
+@media(max-width:740px) {
+  .desk .mast h1 { font-size: 1.5rem; }
+  .desk .rt-live { padding: .85rem 1rem; }
+  .desk .sidebar .brand { font-size: 1.25rem; }
+}
+@media(max-width:1020px) {
+  .desk .deskgrid:has(.rt-live) { grid-template-columns: minmax(0,1fr); }
+  .deskgrid:has(.rt-live) > .stack + .stack { grid-template-columns: repeat(auto-fit,minmax(min(14rem,100%),1fr)); }
+}

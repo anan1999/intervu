@@ -29,7 +29,9 @@ class Fixture(BaseHTTPRequestHandler):
         else:
             data = self.rfile.read(int(self.headers["Content-Length"]))
         messages = json.loads(data)["messages"]
-        if "Translate" in messages[0]["content"]:
+        if "three short interview questions" in messages[0]["content"]:
+            answer = json.dumps([{"question":"What did you design?", "id":0}])
+        elif "Translate" in messages[0]["content"]:
             answer = "你如何量測延遲？"
         else:
             answer = json.dumps({
@@ -55,18 +57,22 @@ def main():
         core = Core(rt, tmp)
         try:
             core.call("config", provider="local", model="test", url=f"http://127.0.0.1:{server.server_port}/v1")
+            prep = dict(resume="I designed a folding hinge.", job="Designer")
+            cards = core.call("prepare", cards=True, **prep)
+            assert cards["cards"][0] == {"question":"What did you design?", "quote":prep["resume"]}
+            assert core.call("prepare", **prep) == cards["text"]
             routed=core.call("rehearseAnswer",configured=True,resume=resume,job="Performance",question="What was the latency?")
             assert valid in routed["text"],"Practice must use the selected local endpoint"
             meeting = core.call("start", title="Synthetic test", resume=resume, job="Performance")
             core.call("segment", meeting=meeting, ms=0, role="interviewer", lang="en", text="How did you measure latency?")
-            positives=["你如何確認會入的資料沒有重複。","如果發現資料不一致，你會先檢查什麼。","兩次測試各有多少筆收據遺失。"]
+            positives=["測試時是怎麼固定輸入的。","你如何確認會入的資料沒有重複。","如果發現資料不一致，你會先檢查什麼。","兩次測試各有多少筆收據遺失。"]
             negatives=["我知道如何檢查資料。","這是我們比對數字的方法。","我們討論了如何查重。"]
             for i,text in enumerate(positives+negatives,1):
                 core.call("segment",meeting=meeting,ms=i*800,role="interviewer",lang="zh",text=text)
             core.call("finish", meeting=meeting)
             turns=core.call("get", meeting=meeting)["turns"]
-            assert all(t["answer"] and t["translation"] for t in turns[1:4])
-            assert all(not t["answer"] and t["translation"] for t in turns[4:])
+            assert all(t["answer"] and t["translation"] for t in turns[1:1+len(positives)])
+            assert all(not t["answer"] and t["translation"] for t in turns[1+len(positives):])
             turn=turns[0]
         finally:
             core.close()

@@ -190,6 +190,7 @@ const deskLocale=()=>localStorage.getItem("desk-locale")==="en"?"en":"zh";
 const T=s=>deskLocale()==="en"?(interfaceCopy[s]??s):s;
 function localMessage(s){
   s=String(s||"").replace(/^Error invoking remote method '[^']+': (?:Error: )?/,"");
+  if(!s)return "";
   if(deskLocale()==="en"&&interfaceCopy[s]!==undefined)return interfaceCopy[s];
   if(deskLocale()==="zh")return Object.keys(interfaceCopy).find(k=>interfaceCopy[k]===s)||s;
   if(s.startsWith("Codex 無法完成請求"))return "Codex could not complete the request. Check codex login status, network, quota and model.";

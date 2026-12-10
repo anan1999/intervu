@@ -20,6 +20,51 @@ async function poll(fn,limit=60000){
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
  await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(process.argv[4]==='long'){
+   const assert=require('node:assert/strict'),http=require('node:http');
+   const quote='I prototyped a folding hinge.',question='What did you prototype?';
+   const server=http.createServer(async(req,res)=>{
+     const chunks=[];for await(const c of req)chunks.push(c);
+     const {messages}=JSON.parse(Buffer.concat(chunks));
+     const prompt=messages[0].content;
+     let text=question;
+     if(prompt.includes('three short interview questions'))text=JSON.stringify([{id:0,question}]);
+     else if(prompt.includes('Translate'))text='你做了什麼原型？';
+     else if(prompt.includes('confirmed answer')){
+       const d=JSON.parse(messages[1].content);
+       text=JSON.stringify({id:d.sentences[0].id,en:'What did you check after step '+d.questions.length+'?',zh:'你接著檢查什麼？'});
+     }else if(prompt.includes('confirmed sentence'))text=JSON.stringify({id:3,reasonEn:'Name the part.',reasonZh:'指出零件。',drillEn:'Describe your check.',drillZh:'說明檢查。'});
+     res.writeHead(200,{'Content-Type':'text/event-stream'});
+     res.end('data: '+JSON.stringify({choices:[{delta:{content:text},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+   });
+   await new Promise(r=>server.listen(0,'127.0.0.1',r));
+   try{
+     const set=(id,value,kind='input')=>ev('(()=>{const f=document.getElementById('+JSON.stringify(id)+');f.value='+JSON.stringify(value)+';f.dispatchEvent(new Event('+JSON.stringify(kind)+',{bubbles:true}));})()');
+     await ev('window.desk.invoke("saveConfig",'+JSON.stringify({provider:'local',url:'http://127.0.0.1:'+server.address().port+'/v1',model:'fixture',effort:'',key:''})+')');
+     await set('resume',quote);await set('job','Product designer');
+     await click('[data-action=prepare]');
+     await poll(()=>ev('!!document.querySelector("[data-action=practice-card-0]")'));
+     await click('[data-action=practice-card-0]');
+     assert.equal(await ev('quickAnswer("What did you prototype?",state.resume)'),quote);
+     await set('locale','en','change');
+     assert.equal(await ev('document.getElementById("self-rounds").value'),'8');
+     await set('self-rounds','12');await click('[data-action=self-begin]');
+     for(let i=1;i<=12;i++){
+       await poll(()=>ev('!state.busy && selfSession?.round==='+i));
+       await set('personal-answer','I reviewed part '+i+'.');
+       await click('[data-action=self-confirm]');
+     }
+     await poll(()=>ev('!!document.querySelector(".coach-quote")'));
+     assert.equal(await ev('document.querySelector(".coach-quote").textContent'),'I reviewed part 3.');
+     assert.equal(await ev('document.querySelectorAll(".history-line").length'),24);
+     await set('locale','zh','change');
+     assert.ok(await ev('document.querySelector("#view").textContent.includes("最值得重練的一句")'));
+     assert.deepEqual(errors,[]);
+     fs.writeFileSync(out,JSON.stringify({rounds:12,turns:24,preparedQuote:true,coachingTurn:6,provider:'local fixture',ui:['en','zh']}));
+     console.log('12 rounds, approved résumé card, 24 replay turns and bilingual coaching passed.');
+   }finally{server.close();}
+   await cmd('Page.close');ws.close();return;
+ }
  if(process.argv[4]==='settings'){
    await click('[data-page=setup]');
    const select=(id,v)=>ev("(()=>{const f=document.getElementById("+JSON.stringify(id)+");f.value="+JSON.stringify(v)+";f.dispatchEvent(new Event('change',{bubbles:true}))})()");
@@ -51,6 +96,7 @@ async function poll(fn,limit=60000){
    }
    await set('resume','I validated event pipelines using independent samples. I compared event counts before and after each import.');
    await set('role','2','change');
+   await set('self-rounds','2','input');
    await click('[data-action=self-begin]');
    await waitUi("!!document.querySelector('#personal-answer')");
    await click('[data-action=self-record]');

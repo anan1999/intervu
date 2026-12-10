@@ -15,6 +15,7 @@ function sentences(turns){
   }
   return rows;
 }
+function rounds(v){return [2,4,8,12,20].includes(v)?v:2;}
 function selection(reply,rows,fields){
   let v;
   try{v=JSON.parse(reply.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));}catch{throw Error("Invalid coaching response. Please retry.");}
@@ -37,7 +38,7 @@ async function handle(op,p,{root,request,model,audio,modelPath}){
     if([p.resume,p.job].some(s=>typeof s!=="string"||!s.trim()||s.length>100000))throw Error("請先匯入履歷並選擇職缺。");
     const text=await request("rehearseQuestion",{resume:p.resume,job:p.job,model});
     const translation=await request("rehearseTranslation",{model,lang:"en",question:text});
-    d={uuid:randomUUID(),title:p.title||"Interview",at:new Date().toISOString(),round:1,turns:[{id:1,ms:0,role:"interviewer",text,translation}]};
+    d={uuid:randomUUID(),title:p.title||"Interview",at:new Date().toISOString(),round:1,targetRounds:rounds(p.targetRounds),turns:[{id:1,ms:0,role:"interviewer",text,translation}]};
     await save(d);return d;
   }
   if(!d||p.uuid!==d.uuid||p.round!==d.round)throw Error("This practice round has changed. Reopen it.");
@@ -65,14 +66,16 @@ async function handle(op,p,{root,request,model,audio,modelPath}){
   const answer=typeof p.text==="string"?p.text.trim():"";
   if(!answer||answer.length>6000)throw Error("Enter an answer of 1–6000 characters.");
   const ms=Date.now()-Date.parse(d.at);
-  const turn={id:d.round*2,ms,role:"candidate",text:answer,...(d.recording?{file:d.recording.file,raw:d.recording.raw,duration:d.recording.duration}:{})};
-  const turns=[...d.turns,turn],rows=sentences(turns);
+  const questionId=Math.max(...d.turns.map(t=>t.id));
+  const turn={id:questionId+1,ms,role:"candidate",text:answer,...(d.recording?{file:d.recording.file,raw:d.recording.raw,duration:d.recording.duration}:{})};
+  const turns=[...d.turns,turn],final=d.round>=rounds(d.targetRounds);
+  const rows=final?sentences(turns):sentences([turn]);
   const questions=turns.filter(t=>t.role==="interviewer").map(t=>({answerTurnId:t.id+1,question:t.text}));
-  const response=await request(d.round===1?"candidateFollow":"candidateCoach",{model,evidence:{questions,sentences:rows}});
-  if(d.round===1){
+  const response=await request(final?"candidateCoach":"candidateFollow",{model,evidence:{questions,sentences:rows}});
+  if(!final){
     const pick=selection(response,rows,["en","zh"]);
-    turns.push({id:3,role:"interviewer",ms:Math.max(ms+1,Date.now()-Date.parse(d.at)),text:pick.en,translation:pick.zh,anchor:pick.quote});
-    d={...d,round:2,turns,recording:null};await save(d);return d;
+    turns.push({id:turn.id+1,role:"interviewer",ms:Math.max(ms+1,Date.now()-Date.parse(d.at)),text:pick.en,translation:pick.zh,anchor:pick.quote});
+    d={...d,round:d.round+1,turns,recording:null};await save(d);return d;
   }
   const coach=selection(response,rows,["reasonEn","reasonZh","drillEn","drillZh"]);
   const index={id:"practice:"+d.uuid,kind:"self",title:d.title,status:"saved",at:d.at};

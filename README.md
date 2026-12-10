@@ -4,7 +4,7 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 
 ## 安裝與第一次使用
 
-1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載 `Intervu-Desk-0.4.0-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
+1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載該版的 `Intervu-Desk-版本-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
 2. 從開始功能表開啟 **Intervu Desk**。「免模型示範」可以先看操作。要跑真正的翻譯與回答，先到「AI 與裝置」選文字模型。
 3. 在「AI 與裝置」選擇下方任一種文字模型，按「測試模型連線」。
 
@@ -20,7 +20,18 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 5. 回到「準備資料」。按「用示例音檔測模型」會使用內附的虛構履歷及三小段合成語音，實際執行辨識、翻譯與回答；音檔結束後按「結束並保存」。也可以貼入自己的資料或匯入含文字的 PDF、DOCX、UTF-8 TXT／Markdown，試「產生練習題」，然後「開始雙音源面談」。
 6. 面談結束，按「結束並保存」。模型從實際定稿句段選取重點，時間點可跳回對話。可重做摘要、重新開啟歷史場次或匯出 Markdown。PDF 掃描影像請先轉成文字。請在對方同意收音與符合面試規則的場次使用。
 
-語音辨識在本機執行。雲端模式會送出待譯原文、與回答相關的履歷／職缺和對話，以及摘要使用的定稿文字。原始錄音不寫入磁碟。Windows 使用者資料目錄保存 SQLite 以及模型設定；解除安裝程式保留個人的資料。第二台電腦須另外選擇裝置與設定憑證。桌面正式版目前以各機本機紀錄為主。
+逐字稿由本機語音模型辨識。雲端文字模型會收到待譯原文、回答所需的履歷與職缺節錄，以及摘要使用的定稿文字。開啟 Realtime 還會把面試官聲音串流至 OpenAI。即時面談的原始錄音不寫入磁碟。Windows 使用者資料目錄保存 SQLite、提示紀錄與模型設定；解除安裝後可繼續存取個人資料。第二台電腦須另外選擇裝置與設定憑證。
+
+## 即時提示與 Codex 回放核對
+
+1. 在「AI 與裝置」啟用 Realtime，設定這台電腦的 OpenAI API 金鑰並選繁體中文或英文回答。預設關閉。只想用贈額時，先在自己的 OpenAI 帳務頁確認有可用的贈額、自動儲值關閉，且餘額用完會停止請求。Desk 無法代替帳戶的付款設定。[OpenAI 帳務](https://platform.openai.com/settings/organization/billing/overview)
+2. 匯入履歷、選職缺，開始雙音源面談。Realtime 會收到面試官的系統聲道、履歷、職缺與已辨識的應試者文字。麥克風音訊供本機辨識。提示逐步顯示，回答語言與介面語言可分開選。
+   一句提示完整出現後會保留在「正在讀」。面試官改口時，「最新追問」會另列在下方。按「換讀這句」才會替換閱讀中的回答。提示字級的小、標準、大三檔會記在這台電腦上。
+3. 結束並保存後，到「面後回顧」執行 Codex 核對。核對使用已登入 ChatGPT 的官方 Codex CLI，把本場提示、逐字稿和履歷交給 Codex 比對。回放中的核對結果及原文引用可在同一台電腦再次開啟。
+
+For live suggestions, enable **Realtime** in **AI and devices**, enter your own OpenAI API key and select the answer language. Realtime uses your API account. After saving the interview, open its replay and run the Codex review with your ChatGPT sign-in. Each computer needs its own credentials.
+
+中文回答、被插話與改口情境的逐場結果見 [Desk 即時提示實測](docs/realtime-desk.md)。
 
 ## 用自己的履歷做音檔演練
 
@@ -51,7 +62,7 @@ cd intervu
 
 ## 自己作答 / Answer-first practice
 
-在準備資料頁匯入履歷、選職缺，按「開始自己作答」。第一題和追問都可以打字，或用 Windows 預設麥克風錄音（每題最長兩分鐘）。停止錄音後可編輯辨識稿。只有按「確認回答」才會把定稿送給選定的模型。回放會標出一句原話，附上重練原因、練習方式及對應錄音。中途離開可從準備頁繼續；右上角可切換繁體中文與 English。
+在準備資料頁匯入履歷、選職缺，可選 2、4、8、12 或 20 題，預設 8 題。按「開始自己作答」。第一題和追問都可以打字，或用 Windows 預設麥克風錄音（每題最長兩分鐘）。停止錄音後可編輯辨識稿。只有按「確認回答」才會把定稿送給選定的模型。回放會標出一句原話，附上重練原因、練習方式及對應錄音。中途離開可從準備頁繼續；右上角可切換繁體中文與 English。
 
 Install the Windows x64 setup from Releases, install the official Codex CLI and run `codex login` with your ChatGPT account. In **Preparation**, import a résumé, choose a role and select **Start answering**. Type or record each answer, edit the transcript and confirm. Your selected provider asks a follow-up based on your confirmed words. Replay highlights one original sentence, explains why to revisit it and links back to the answer. The interface language is saved on this PC.
 
@@ -60,6 +71,12 @@ The opening question uses résumé excerpts and role details. Follow-up and coac
 ## 即時字幕與模型設定 / Live captions and model settings
 
 在「AI 與裝置」選 Codex、OpenAI API 或本機相容服務，儲存後即時面談、音檔演練與自己作答都會採用同一來源。Codex 可從這台電腦的模型清單選擇，或輸入模型 ID，並選該模型支援的思考程度。選「模型預設」會讓 CLI 決定。按「測試模型連線」可確認登入、模型與額度。初次使用預設採用 Codex。
+
+New practice sessions default to eight questions. Choose 2, 4, 8, 12 or 20 before starting. Each follow-up quotes a sentence from your latest confirmed answer.
+
+按「產生練習題」後，可以逐題確認哪一句原文能回答這題。確認後，面談中聽到同一題即可顯示。在準備資料頁的「準備自己的即時短答」，輸入預期問題並貼上一句完整履歷原文。同一句問題在語音停頓時被辨識出來，就會先顯示原句。可以分別輸入中、英文問法；換履歷或職缺時會切換使用範圍。這些配對保留在目前開啟的 Desk。一般提問則由所選模型根據履歷和對話回答。
+
+After generating practice questions, approve any suggested résumé sentence that answers its question to reuse it live. In **Prepare your own opening lines**, pair an expected question with a complete sentence from your résumé. Desk can display it as the question ends. Add each language separately. These pairs are scoped to the active résumé and job for the current app session.
 
 During live interviews, provisional captions and related résumé excerpts appear locally. Final transcripts, translations and verified answers follow. Earlier questions remain on the desk when a new question arrives. In **AI and devices**, choose your provider and model. For Codex, set the reasoning effort and use **Test model connection** to check access on this PC.
 

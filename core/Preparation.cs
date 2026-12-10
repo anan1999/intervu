@@ -5,7 +5,9 @@ namespace Intervu;
 
 internal static class Preparation
 {
-    internal static async Task<string> Create(LanguageModel model,string resume,string job)
+    internal record Card(string Question,string Quote);
+    internal record Result(string Text, List<Card> Cards);
+    internal static async Task<Result> Create(LanguageModel model,string resume,string job)
     {
         var passages=Regex.Split(resume,@"\r?\n|(?<=[。！？])|(?<=[.!?])\s+")
             .Select(s=>s.Trim()).Where(s=>s.Length>0).Select(s=>s[..Math.Min(s.Length,450)]).Take(30).ToArray();
@@ -31,6 +33,7 @@ internal static class Preparation
         var fallback=prompts.Count<3;
         while(prompts.Count<3){var i=prompts.Count;prompts.Add((defaults[i],Math.Min(i,passages.Length-1)));}
         var intro=fallback?"含通用練習題。以履歷原句為起點，口頭補充你確實做過的細節。":"以履歷原句為起點，口頭補充你確實做過的細節。";
-        return intro+"\n\n"+string.Join("\n\n",prompts.Select((p,n)=>$"{n+1}. {p.question}\n履歷原句　{passages[p.id]}"));
+        var cards=prompts.Select(p=>new Card(p.question,passages[p.id])).ToList();
+        return new(intro+"\n\n"+string.Join("\n\n",cards.Select((c,n)=>$"{n+1}. {c.Question}\n履歷原句　{c.Quote}")),cards);
     }
 }

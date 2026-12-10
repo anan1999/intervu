@@ -3,6 +3,7 @@ adapt jt-live-whisper's _WasapiLoopbackStream and _resample_pcm (Apache-2.0).
 Only finalized text is emitted. Both capture streams stay open while ASR runs.
 """
 import argparse
+import base64
 import collections
 import json
 import os
@@ -52,7 +53,7 @@ def devices(pa, api):
     return options
 
 
-def transcriber(model_path, langs):
+def transcriber(model_path, langs, live=False):
     from faster_whisper import WhisperModel
     from opencc import OpenCC
     convert = OpenCC("s2twp").convert
@@ -61,8 +62,9 @@ def transcriber(model_path, langs):
 
     def recognize(role, pcm, start_ms, alternative=""):
         lang = langs[role]
-        parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang,
-                                       beam_size=3, condition_on_previous_text=False, vad_filter=False,
+        decode = {"beam_size": 1, "best_of": 1, "temperature": 0.0} if live else {"beam_size": 3}
+        parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang, **decode,
+                                       condition_on_previous_text=False, vad_filter=False,
                                        hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
         text = "".join(p.text for p in parts).strip()
         if text:
@@ -77,6 +79,76 @@ def to_16k(x, rate):
         return x
     size = max(1, round(len(x) * 16000 / rate))
     return np.interp(np.arange(size) * rate / 16000, np.arange(len(x)), x).astype(np.float32)
+
+def realtime_pcm(x, rate, ms):
+    import numpy as np
+    if rate != 24000:
+        count = max(1, round(len(x) * 24000 / rate))
+        x = np.interp(np.arange(count) * rate / 24000, np.arange(len(x)), x)
+    pcm = np.clip(x * 32768, -32768, 32767).astype("<i2").tobytes()
+    emit("pcm", role="interviewer", ms=ms, pcm=base64.b64encode(pcm).decode("ascii"))
+
+
+def realtime_fixture(args, recognize):
+    """Pace the packaged WAVs on distinct source tracks using their meeting offsets."""
+    import numpy as np
+    fixture = Path(args.fixture)
+    clips = []
+    for row in json.loads(fixture.read_text("utf-8-sig")):
+        with wave.open(str(fixture.parent / row["file"]), "rb") as wav:
+            if wav.getsampwidth() != 2:
+                raise ValueError("Fixture must be PCM16")
+            raw = np.frombuffer(wav.readframes(wav.getnframes()), "<i2").astype(np.float32)
+            samples = to_16k(raw.reshape(-1,wav.getnchannels()).mean(axis=1) / 32768, wav.getframerate())
+        start = round(row["ms"] / 50)
+        clips.append((start, start + (len(samples)+799)//800, samples, row))
+    jobs = queue.Queue()
+    stop = threading.Event()
+    def worker():
+        while True:
+            job = jobs.get()
+            if job is None:
+                return
+            try:
+                recognize(*job)
+            except Exception as exc:
+                emit("warning",message="辨識失敗："+str(exc))
+    def listen_stop():
+        # The fixture can end before Desk closes stdin; avoid holding a buffered
+        # reader lock during CPython shutdown on natural EOF of the WAV list.
+        os.read(sys.stdin.fileno(), 1)
+        stop.set()
+    threading.Thread(target=listen_stop,daemon=True).start()
+    asr = threading.Thread(target=worker)
+    asr.start()
+    try:
+        origin = time.monotonic()
+        active = {}
+        last_voice = {}
+        emit("ready")
+        for frame in range(max(end for _,end,_,_ in clips)+25):
+            if stop.wait(max(0, origin+frame*.05-time.monotonic())):
+                break
+            tracks = {role:np.zeros(800,np.float32) for role in ("interviewer","candidate")}
+            for start,end,samples,row in clips:
+                if start<=frame<end:
+                    offset=(frame-start)*800
+                    window=samples[offset:offset+800]
+                    tracks[row["role"]][:len(window)] += window
+                if frame==end:
+                    jobs.put((row["role"], samples, row["ms"]))
+                    emit("clip",durationMs=round(len(samples)/16))
+            for role,block in tracks.items():
+                if np.mean(block*block)>=.003**2:
+                    last_voice[role]=frame
+                speaking=frame-last_voice.get(role,-10)<3
+                if active.get(role,False)!=speaking:
+                    active[role]=speaking
+                    emit("speechActivity",role=role,active=speaking,ms=50*frame)
+            realtime_pcm(tracks["interviewer"],16000,frame*50)
+    finally:
+        jobs.put(None)
+        asr.join()
 
 
 def wav_test(args, recognize):
@@ -195,6 +267,8 @@ def capture(args, pa, api, recognize, on_ready=None):
         if on_ready:
             on_ready(stop)
         last_meter = {}
+        last_voice = {}
+        speaking = {}
         while True:
             if stop.is_set():
                 for stream in streams:
@@ -218,12 +292,21 @@ def capture(args, pa, api, recognize, on_ready=None):
             else:
                 x = block.mean(axis=1)
             rms = float(np.sqrt(np.mean(x*x)))
+            loud = rms >= .003
+            if loud:
+                last_voice[role] = ms
+            active = ms-last_voice.get(role,-1000) < 150
+            if active != speaking.get(role,False):
+                speaking[role] = active
+                emit("speechActivity",role=role,active=active,ms=ms)
+            if getattr(args,"realtime",False) and role=="interviewer":
+                realtime_pcm(x, segments[role].rate, ms)
             if ms-last_meter.get(role,-1000) >= 400:
                 emit("level", role=role, rms=round(rms,5))
                 last_meter[role] = ms
             segment=segments[role]
             was_active=bool(segment.frames)
-            packet=segment.push(x, rms >= .003, ms)
+            packet=segment.push(x,loud,ms)
             alternative=""
             if captions and role=="interviewer" and (was_active or segment.frames):
                 try:
@@ -233,6 +316,8 @@ def capture(args, pa, api, recognize, on_ready=None):
                         emit("partial",role=role,ms=segment.start,text=value)
                     if packet:
                         alternative=captions.text
+                        if alternative:
+                            emit("captionEnd",role=role,ms=packet[1],text=alternative)
                         captions.reset()
                 except Exception as exc:
                     emit("warning",message="Live preview unavailable: "+str(exc))
@@ -256,6 +341,7 @@ def main():
     p.add_argument("--mic", type=int, default=-1)
     p.add_argument("--loop", type=int, default=-1)
     p.add_argument("--them", choices=["en","zh","auto"], default="en")
+    p.add_argument("--realtime", action="store_true")
     p.add_argument("--me", choices=["en","zh","auto"], default="zh")
     args = p.parse_args()
     if args.mode == "document":
@@ -275,8 +361,10 @@ def main():
             emit("devices", items=[dict(index=d["index"],name=d["name"],loop=bool(d.get("isLoopbackDevice")))
                                    for d in devices(pa,api)])
         return
-    recognize = transcriber(args.model, {"interviewer":args.them,"candidate":args.me})
+    recognize = transcriber(args.model, {"interviewer":args.them,"candidate":args.me}, live=args.mode=="live")
     if args.mode == "fixture":
+        if args.realtime:
+            return realtime_fixture(args, recognize)
         return wav_test(args, recognize)
     with api.PyAudio() as pa:
         if args.mode != "probe":
