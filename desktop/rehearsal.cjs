@@ -44,7 +44,7 @@ async function read(root,id){
  const folder=folderFor(root,id);
  const result=JSON.parse(await fs.readFile(path.join(folder,"replay.json"),"utf8"));
  result.turns.forEach((t,i)=>{
-   const file=result.meeting.kind==="self" ? (/^answer-[a-f0-9-]{36}\.webm$/.test(t.file||"")?t.file:null) : i+".wav";
+   const file=result.meeting.kind==="self" ? (t.role==="interviewer"?(/^question-\d+-(zh|en)\.wav$/.test(t.voiceFile||"")?t.voiceFile:null):(/^answer-[a-f0-9-]{36}\.webm$/.test(t.file||"")?t.file:null)) : i+".wav";
    if(file)t.clip=pathToFileURL(path.join(folder,file)).href;
  });
  return result;
@@ -116,4 +116,4 @@ async function run({root,resume,job,title,model,request,audio,modelPath,progress
    throw error;
  }
 }
-module.exports={run,read,history};
+module.exports={run,read,history,folderFor,synthesize};

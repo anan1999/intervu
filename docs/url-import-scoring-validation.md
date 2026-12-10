@@ -1,5 +1,7 @@
 # URL import and interview scoring validation
 
+Historical validation of the initial URL-import/scoring change. Subsequent translation, retry scoring and local interviewer speech are covered in [interview-upgrade-validation.md](interview-upgrade-validation.md).
+
 Validated on Windows on 2026-12-10 with the installed Electron/Python runtime and a freshly published .NET core. The Codex provider used its existing signed-in session. All interview material was synthetic.
 
 ## Automated checks

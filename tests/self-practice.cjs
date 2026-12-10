@@ -3,7 +3,7 @@ const test=require("node:test");
 const fs=require("node:fs/promises"),os=require("node:os"),path=require("node:path");
 const {handle,sentences,selection,scorecard,scoreMarkdown}=require("../desktop/self-practice.cjs");
 const {read,history}=require("../desktop/rehearsal.cjs");
-const grading=turn=>JSON.stringify({criteria:["relevance","specificity","reasoning","clarity"].map(key=>({key,score:15,turnId:turn.id,quote:turn.text,reasonEn:"Partial evidence.",reasonZh:"證據部分完整。",improveEn:"Explain the check.",improveZh:"說明檢查方式。"}))});
+const grading=input=>{const turns=Array.isArray(input)?input:[input],turn=turns[0];return JSON.stringify({criticalIssues:[],criteria:["relevance","specificity","reasoning","clarity"].map(key=>({key,score:15,turnId:turn.id,quote:turn.text,reasonEn:"Partial evidence.",reasonZh:"證據部分完整。",improveEn:"Explain the check.",improveZh:"說明檢查方式。"})),perQuestion:turns.map(t=>({turnId:t.id,scores:{relevance:15,specificity:15,reasoning:15,clarity:15},quote:t.text,reasonEn:"Partial.",reasonZh:"部分完整。",improveEn:"Explain.",improveZh:"說明。",criticalIssues:[]}))});};
 
 test("Follow-up uses the corrected words; stale rounds and invalid coaching leave the draft intact",async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-practice-test-"));
@@ -12,9 +12,9 @@ test("Follow-up uses the corrected words; stale rounds and invalid coaching leav
   async function request(op,data){
     calls.push({op,data});
     if(op==="rehearseQuestion")return "How did you check the import?";
-    if(op==="rehearseTranslation")return "你如何檢查匯入資料？";
+    if(op==="interviewTranslation")return "你當時如何檢查匯入資料？";
     if(op==="candidateFollow")return JSON.stringify({id:2,en:"How did you check duplicates?",zh:"你如何核對重複項？"});
-    if(op==="candidateScore")return grading(data.evidence.turns.find(t=>t.role==="candidate"));
+    if(op==="candidateScore")return grading(data.evidence.turns.filter(t=>t.role==="candidate"));
     return JSON.stringify({id:badCoach?99:3,reasonEn:"Specify the comparison.",reasonZh:"說明比對方式。",drillEn:"Name the two inputs.",drillZh:"指出兩個輸入。"});
   }
   const audio=(_args,emit)=>{emit({type:"segment",text:"incorrect ASR"});emit({type:"clip",durationMs:1500});return {done:Promise.resolve()};};
@@ -58,8 +58,8 @@ test("A long session resumes, follows the latest answer and coaches from any rou
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
  async function request(op,{evidence}){
   if(op==="rehearseQuestion")return "What did you review?";
-  if(op==="rehearseTranslation")return "你核對了什麼？";
-  if(op==="candidateScore")return grading(evidence.turns.find(t=>t.role==="candidate"));
+  if(op==="interviewTranslation")return "你核對了什麼？";
+  if(op==="candidateScore")return grading(evidence.turns.filter(t=>t.role==="candidate"));
   const rows=evidence.sentences;
   if(op==="candidateCoach"){
    assert.equal(rows.length,20);
@@ -98,10 +98,10 @@ test("A failed grading request preserves the final draft for retry",async t=>{
  let fail=true;
  const request=async(op,data)=>{
   if(op==="rehearseQuestion")return "What did you test?";
-  if(op==="rehearseTranslation")return "你測試了什麼？";
+  if(op==="interviewTranslation")return "你測試了什麼？";
   if(op==="candidateFollow")return JSON.stringify({id:1,en:"How did you check?",zh:"如何檢查？"});
   if(op==="candidateCoach")return JSON.stringify({id:1,reasonEn:"Explain.",reasonZh:"說明。",drillEn:"Add evidence.",drillZh:"補證據。"});
-  if(fail)throw Error("offline");return grading(data.evidence.turns[1]);
+  if(fail)throw Error("offline");return grading(data.evidence.turns.filter(t=>t.role==="candidate"));
  };
  const run=(op,p={})=>handle(op,p,{root,request});
  let d=await run("selfBegin",{resume:"Example",job:"Test role"});

@@ -208,11 +208,11 @@ function render(){
  syncRealtimePanel();
  for(const nav of document.querySelectorAll("[data-page]"))nav.setAttribute("aria-current",(nav.dataset.page===state.page||(nav.dataset.page==="prep"&&["self","preview"].includes(state.page)))?"page":"false");
  applyChrome();
- $("view").querySelectorAll("button").forEach(b=>b.disabled=state.busy||(!!recorder&&b.dataset.action!=="self-record"));
+ $("view").querySelectorAll("button").forEach(b=>b.disabled=b.id!=="stop-question-voice"&&(state.busy||(!!recorder&&b.dataset.action!=="self-record")));
  if($("personal-answer"))$("personal-answer").disabled=state.busy||!!recorder;
  document.querySelectorAll("[data-page],#locale").forEach(b=>b.disabled=state.busy||!!recorder);
 }
-async function page(p){state.page=p;if(p==="review"){state.history=await call("history");if(!state.review&&state.history.length)state.review=await call("get",{id:state.history[0].id});}render();}
+async function page(p){if(p!=="self")stopQuestionVoice();state.page=p;if(p==="review"){state.history=await call("history");if(!state.review&&state.history.length)state.review=await call("get",{id:state.history[0].id});}render();}
 async function settings(){
  const v={provider:$("provider").value,url:$("url")?.value.trim()||state.config.url,model:$("model").value.trim(),effort:$("effort")?.value??"low",key:$("key")?.value||""};
  v.realtime=$("realtime").checked;v.realtimeLang=$("realtime-lang").value;
@@ -247,7 +247,7 @@ document.addEventListener("change",e=>{
  render();
 });
 document.addEventListener("click",async e=>{
- const b=e.target.closest("button");if(!b||state.busy||(recorder&&b.dataset.action!=="self-record"))return;
+ const b=e.target.closest("button");if(b?.id==="stop-question-voice"){stopQuestionVoice();status(bi("朗讀已停止","Speech stopped"));return;}if(!b||state.busy||(recorder&&b.dataset.action!=="self-record"))return;
  if(b.id==="keep-cue"||b.id==="take-cue"){
    if(b.id==="take-cue"){
      const cue=state.realtimeCue,text=completeCue(cue);if(!text)return;
@@ -258,7 +258,8 @@ document.addEventListener("click",async e=>{
  if(b.dataset.jump){$("turn-"+b.dataset.jump)?.focus();return;}
  try{if(b.dataset.page){await page(b.dataset.page);return;}
  const a=b.dataset.action;if(!a)return;state.busy=true;b.disabled=true;note("");if(state.page==="self")render();
- if(a.startsWith("self-")){await selfAction(a);}
+ if(a.startsWith("retry-submit-")){await retryAction(a);}
+ else if(a.startsWith("self-")){await selfAction(a);}
  else if(a==="card-add"){addQuickCard($("card-question").value,$("card-quote").value);status(bi("短答已儲存","Opening line saved"));}
  else if(a.startsWith("card-remove-")){availableCards().splice(Number(a.slice(12)),1);}
  else if(a==="profile"){Object.assign(state,await call("sample"));state.role="";state.customJob=state.job;}

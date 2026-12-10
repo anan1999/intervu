@@ -80,3 +80,11 @@ body[data-cue-size="large"] { --cue-size: 1.75rem; }
 .url-preview { margin: 1rem 0; padding: 1rem; border: 1px solid #b9cbd9; border-radius: .7rem; background: #f5f9fc; }
 .url-preview p { overflow-wrap: anywhere; }
 .score-item + .score-item { border-top: 1px solid #d7e0e8; margin-top: 1rem; padding-top: .5rem; }
+
+.critical-issues { border-left: 4px solid #a63828; background: #fff3ee; padding: 1rem; margin: 1rem 0; }
+.retry-question { margin: 1rem 0; border-top: 1px solid #d7e0e8; padding-top: 1rem; }
+.retry-attempt { padding: .8rem; background: #f3f7fa; margin: 1rem 0; }
+.retry-attempt table { width: 100%; text-align: left; }
+.voice-controls { margin: 1rem 0; }
+.voice-controls label { display: block; margin: .5rem 0; }
+.voice-controls input[type=checkbox] { width: auto; margin-right: .4rem; }

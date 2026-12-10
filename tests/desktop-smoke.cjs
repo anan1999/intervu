@@ -28,9 +28,9 @@ async function poll(fn,limit=60000){
      const {messages}=JSON.parse(Buffer.concat(chunks));
      const prompt=messages[0].content;
      let text=question;
-     if(prompt.includes('You are an interview coach')){const d=JSON.parse(messages[1].content),t=d.turns.find(t=>t.role==='candidate');text=JSON.stringify({criteria:['relevance','specificity','reasoning','clarity'].map(key=>({key,score:15,turnId:t.id,quote:t.text,reasonEn:'Partial evidence.',reasonZh:'證據部分完整。',improveEn:'Explain the check.',improveZh:'說明檢查方式。'}))});}
+     if(prompt.includes('You are an interview coach')){const d=JSON.parse(messages[1].content),t=d.turns.find(t=>t.role==='candidate');text=JSON.stringify({criticalIssues:[],perQuestion:d.turns.filter(x=>x.role==='candidate').map(x=>({turnId:x.id,scores:{relevance:15,specificity:15,reasoning:15,clarity:15},quote:x.text,reasonEn:'Partial.',reasonZh:'部分完整。',improveEn:'Explain.',improveZh:'說明。',criticalIssues:[]})),criteria:['relevance','specificity','reasoning','clarity'].map(key=>({key,score:15,turnId:t.id,quote:t.text,reasonEn:'Partial evidence.',reasonZh:'證據部分完整。',improveEn:'Explain the check.',improveZh:'說明檢查方式。'}))});}
      else if(prompt.includes('three short interview questions'))text=JSON.stringify([{id:0,question}]);
-     else if(prompt.includes('Translate'))text='你做了什麼原型？';
+     else if(prompt.includes('Translate'))text='你當時做了什麼原型？';
      else if(prompt.includes('confirmed answer')){
        const d=JSON.parse(messages[1].content);
        text=JSON.stringify({id:d.sentences[0].id,en:'What did you check after step '+d.questions.length+'?',zh:'你接著檢查什麼？'});
