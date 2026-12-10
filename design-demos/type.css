@@ -1,0 +1,70 @@
+/* Shared Windows text roles, including the original A–C previews. */
+:root {
+  --type-ui: "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --type-zh: "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", sans-serif;
+  --type-editorial: Georgia, "Noto Sans TC", "Microsoft JhengHei", serif;
+  --type-clock: Consolas, "Cascadia Mono", monospace;
+  --size-note: 0.875rem;
+  font-synthesis: none;
+  line-break: strict;
+  word-break: normal;
+}
+body, .top, .flag, .small, .meta, .tag, .pill, .by, .railhead, .smallBtn {
+  font-family: var(--type-ui);
+}
+body { font-size: 1rem; line-height: 1.65; }
+button, select, textarea, input { font-family: inherit; }
+.mast h1, h1, .brief .mast h1, body[data-style="C"] .mast .paperTitle {
+  font-family: var(--type-zh);
+  font-weight: 700;
+  line-height: 1.33;
+  letter-spacing: 0;
+}
+.labels, .railhead, .formlabel { font-weight: 600; }
+.meta, .railhead, .footer, .foot, .tag, .pill { font-size: var(--size-note); }
+.question h2.quote, .quote, .suggest {
+  font-family: var(--type-ui);
+  letter-spacing: -.018em;
+  overflow-wrap: anywhere;
+}
+.question h2.quote, .relay .question h2.quote { line-height: 1.15; }
+.suggest { line-height: 1.46; max-width: 60ch; }
+.brief .question h2.quote, .brief .suggest,
+body[data-style="C"] .quote, body[data-style="C"] .suggest {
+  font-family: var(--type-editorial);
+  font-weight: 400;
+  letter-spacing: -.01em;
+  line-height: 1.3;
+}
+.brief .suggest, body[data-style="C"] .suggest { line-height: 1.48; }
+.zh, .translation, .last, .hint {
+  font-family: var(--type-zh);
+  letter-spacing: 0;
+  line-height: 1.7;
+  max-width: 36em;
+}
+.hint { font-size: 1rem; }
+.card p, .pane p, .pane summary, .card summary, .tile p { overflow-wrap: anywhere; }
+time, .time, .mono, .sectionBtn {
+  font-variant-numeric: tabular-nums;
+}
+time, .time { font-family: var(--type-clock), var(--type-zh); }
+.timestamp {
+  font-family: var(--type-clock);
+  font-size: var(--size-note);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.turn-meta { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: .5em; }
+.turn-meta .direction { font-family: var(--type-ui); font-size: var(--size-note); }
+.transcript-text { display: block; line-height: 1.7; }
+.jump p { max-width: 66ch; }
+.spread { flex-wrap: wrap; }
+.content, .pad, .grid > *, .body-grid > * { min-width: 0; }
+@media (max-width: 430px) {
+  .sidebar nav { flex-wrap: wrap; }
+  .machine select { max-width: 100%; }
+  .mast h1, h1 { text-wrap: balance; }
+}

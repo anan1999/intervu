@@ -1,0 +1,79 @@
+# Run at the repo root in 64-bit PowerShell. Requires Python 3.11 x64, .NET 10 SDK, 7-Zip.
+[CmdletBinding()]
+param([string]$Dotnet = 'dotnet', [string]$Python = 'python', [string]$SevenZip = "$env:ProgramFiles\7-Zip\7z.exe")
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location $root
+$build=Join-Path $root '.build'
+$cache=Join-Path $build 'cache'
+$stage=Join-Path $build 'stage'
+$payload=Join-Path $build 'installer-payload'
+$assets=Join-Path $payload 'resources'
+$dist=Join-Path $root 'dist'
+New-Item -ItemType Directory -Force $cache,$stage,$dist | Out-Null
+function Fetch([string]$url,[string]$file,[string]$sha) {
+  if (!(Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $sha) {
+    & curl.exe -fsSL --retry 2 -o "$file.part" $url
+    if($LASTEXITCODE -or (Get-FileHash -LiteralPath "$file.part").Hash -ne $sha){throw "Download integrity failed for $file"}
+    Move-Item -Force -LiteralPath "$file.part" -Destination $file
+  }
+}
+function SyncDir([string]$from,[string]$to) {
+  # robocopy handles non-ASCII paths and copies directory contents without nesting.
+  & robocopy $from $to /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+  if($LASTEXITCODE -ge 8){throw "Copy failed: $from"}
+}
+Fetch 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip' "$cache/python.zip" '009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B'
+Fetch 'https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-win32-x64.zip' "$cache/electron.zip" '911CF1D9F6F0AF55971F53A3E316B5C22706EABA6C54095F976446932C3CFD82'
+Fetch 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z' "$cache/nsis.7z" '9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA'
+if(!(Test-Path "$stage/python/python.exe")){Expand-Archive -Force "$cache/python.zip" "$stage/python"}
+if(!(Test-Path "$build/electron/electron.exe")){Expand-Archive -Force "$cache/electron.zip" "$build/electron"}
+if(!(Test-Path "$build/nsis/makensis.exe")){
+  & $SevenZip x -y "$cache/nsis.7z" "-o$build/nsis" | Out-Null
+  if($LASTEXITCODE){throw 'NSIS extraction failed'}
+}
+$pySite="$stage/python/Lib/site-packages"
+$lockHash=(Get-FileHash audio/requirements-lock.txt).Hash
+if(!(Test-Path "$stage/python-deps.hash") -or (Get-Content "$stage/python-deps.hash" -Raw).Trim() -ne $lockHash){
+  & $Python -c "import sys,struct; assert sys.version_info[:2]==(3,11) and struct.calcsize('P')==8"
+  if($LASTEXITCODE){throw 'Build requires Python 3.11 x64'}
+  & $Python -m pip install --disable-pip-version-check --upgrade --only-binary=:all: --no-compile --target $pySite -r audio/requirements-lock.txt
+  if($LASTEXITCODE){throw 'Python dependency installation failed'}
+  Set-Content "$stage/python-deps.hash" -Value $lockHash -Encoding ascii
+}
+if(!(Select-String -Path "$stage/python/python311._pth" -SimpleMatch 'Lib/site-packages' -Quiet)){
+  Add-Content -Encoding ascii "$stage/python/python311._pth" 'Lib/site-packages'
+}
+$model=New-Item -Force -ItemType Directory "$stage/models/whisper-base"
+$hashes=@{
+  'config.json'='56A6D8110D311F19C8F0471E562832C7527F146B567275BFCA59FCF7C184DA9A'
+  'model.bin'='D01C3014881C9C6F3133C182F3D2887EB6CA1C789A7538C5C007196857A0A6A9'
+  'tokenizer.json'='FB7B63191E9BB045082C79FD742A3106A12C99513AB30DF4A0D47FA6CB6FD0AB'
+  'vocabulary.txt'='34CE3FE1C5041027B3F8D42912270993F986DBC4BB34CF27F951E34A1E453913'
+}
+foreach($n in $hashes.Keys){Fetch "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/$n" "$model/$n" $hashes[$n]}
+& $Dotnet publish core/Intervu.csproj -c Release -r win-x64 --self-contained true -o "$stage/core"
+if($LASTEXITCODE){throw 'Core publish failed'}
+if(Test-Path $payload){$payload=Join-Path $build ("installer-payload-"+[guid]::NewGuid().ToString("N"));$assets=Join-Path $payload 'resources'}
+New-Item -Force -ItemType Directory $payload,$assets | Out-Null
+SyncDir "$build/electron" $payload
+Move-Item -LiteralPath "$payload/electron.exe" -Destination "$payload/Intervu Desk.exe"
+SyncDir "$root/desktop" "$assets/app"
+foreach($d in @('core','python','models')){SyncDir "$stage/$d" "$assets/$d"}
+foreach($d in @('sample','licenses')){SyncDir "$root/$d" "$assets/$d"}
+New-Item -Type Directory -Force "$assets/audio","$assets/design-demos/business" | Out-Null
+Copy-Item -LiteralPath audio/worker.py -Destination "$assets/audio"
+Copy-Item -LiteralPath LICENSE,THIRD-PARTY.md -Destination "$assets/licenses"
+Copy-Item -LiteralPath design-demos/type.css -Destination "$assets/design-demos"
+foreach($file in @('studio.css','studio.js','desk.html')){Copy-Item -LiteralPath "design-demos/business/$file" -Destination "$assets/design-demos/business"}
+$buildId=[guid]::NewGuid().ToString("N")
+$list="$build/uninstall-$buildId.nsh"
+$entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {'Delete "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
+$entries+=@(Get-ChildItem -LiteralPath $payload -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {'RMDir "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
+[IO.File]::WriteAllLines($list,[string[]]$entries,[Text.UTF8Encoding]::new($true))
+$out="$dist/Intervu-Desk-0.1.0-win-x64-Setup.exe"
+& "$build/nsis/makensis.exe" /NOCD /V2 ("/DPAYLOAD=.build\"+[IO.Path]::GetFileName($payload)) "/DOUTFILE=.build\Intervu-$buildId.exe" "/DFILELIST=.build\uninstall-$buildId.nsh" 'packaging\desk.nsi'
+if($LASTEXITCODE){throw 'NSIS build failed'}
+Move-Item -Force -LiteralPath "$build/Intervu-$buildId.exe" -Destination $out
+(Get-FileHash -LiteralPath $out).Hash.ToLower()+'  '+[IO.Path]::GetFileName($out) | Set-Content -Encoding ascii "$dist/SHA256SUMS.txt"
+Write-Output $out

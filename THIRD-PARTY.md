@@ -1,0 +1,9 @@
+# Third-party software
+
+Intervu Desk is licensed under Apache-2.0. It adapts Windows audio capture and resampling from Jason Cheng's [jt-live-whisper](https://github.com/jasoncheng7115/jt-live-whisper/tree/23ebd6a658a79d8af7d06a20c95c836cdd2b968a), licensed under Apache-2.0. The changes add two independently selected WASAPI streams, utterance segmentation and JSON events.
+
+The question detector and document selector in core/Upstream are from [InterviewCopilot](https://github.com/ukez15/interview-copilot/tree/4a80d842fa22a359b4ab05eea8b2c8432c113e07), copyright 2026 ukez15, MIT. Intervu adds Traditional Chinese and short follow-up detection and uses the candidate's actual recent turns to select context.
+
+The installer contains Electron and Chromium (LICENSE and LICENSES.chromium.html), embedded CPython (its runtime license), .NET and SQLite components, and the Python wheels listed in audio/requirements-lock.txt. Wheel license files are preserved under resources/python/Lib/site-packages. Audio decoding uses PyAV with its bundled FFmpeg libraries. Sources and build information: [PyAV](https://github.com/PyAV-Org/PyAV), [PyAV wheels](https://github.com/PyAV-Org/pyav-ffmpeg), [FFmpeg](https://ffmpeg.org/), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [PyAudioWPatch](https://github.com/s0d3s/PyAudioWPatch), [.NET](https://github.com/dotnet/runtime).
+
+The multilingual [Whisper Base conversion](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66) is derived from [OpenAI Whisper](https://github.com/openai/whisper), MIT. Source and model notices are included in licenses/. Text generation models are selected by the user. The three small WAV files are synthetic bilingual test phrases. No private user content or credentials belong in this repository.

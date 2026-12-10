@@ -1,0 +1,42 @@
+# Intervu Desk
+
+Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、練習回答、在面談中收取系統聲音與麥克風，並保存帶時間點的中英逐字稿與摘要。所有資料由這台電腦上的桌面程式管理。
+
+## 安裝與第一次使用
+
+1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載 `Intervu-Desk-0.1.0-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
+2. 從開始功能表開啟 **Intervu Desk**。「免模型示範」可以先看操作。要跑真正的翻譯與回答，先到「AI 與裝置」選文字模型。
+3. 在「AI 與裝置」選擇下方任一種文字模型，按「測試模型連線」。
+
+   | 來源 | 每台電腦的首次設定 | 使用額度 |
+   | --- | --- | --- |
+   | Codex · ChatGPT 訂閱 | 安裝最新的官方 Windows Codex CLI，執行 `codex login` 選 ChatGPT，並以 `codex login status` 確認。重新開啟 Desk，模型欄可留白。CLI 若不在 PATH，可將使用者環境變數 `INTERVU_CODEX_EXE` 設為官方 codex.exe 完整路徑。 | 使用該帳戶的 Codex 額度。履歷節錄及逐字稿會傳給 Codex。 |
+   | 本機模型 | 啟用 Ollama，執行 `ollama pull qwen2.5:3b`，填 `http://127.0.0.1:11434/v1` 及 `qwen2.5:3b`。亦支援本機相容服務。 | 使用本機運算資源。 |
+   | OpenAI API | 填個人 API 金鑰及支援 Chat Completions 串流的模型。金鑰使用 Windows 使用者憑證加密保存。 | 依個人 API 帳戶用量計費。 |
+
+   [官方 Codex 安裝說明](https://developers.openai.com/codex/cli/) · [登入方式](https://developers.openai.com/codex/auth) · [非互動模式](https://developers.openai.com/codex/noninteractive)
+
+4. 按「重新列出裝置」，選面試軟體**實際播放聲音的輸出端點**所對應的 loopback，以及你自己的麥克風。按「實測雙音源」，聽完英文題後照提示說中文，畫面會分別顯示兩路的辨識結果。戴耳機可以減少對方的聲音再次進入麥克風。預設對方說英文、自己說中文，兩路可各自改語言。
+5. 回到「準備資料」。按「用示例音檔測模型」會使用內附的虛構履歷及三小段合成語音，實際執行辨識、翻譯與回答；音檔結束後按「結束並保存」。也可以貼入自己的資料或匯入含文字的 PDF、DOCX、UTF-8 TXT／Markdown，試「產生練習題」，然後「開始雙音源面談」。
+6. 面談結束，按「結束並保存」。模型從實際定稿句段選取重點，時間點可跳回對話。可重做摘要、重新開啟歷史場次或匯出 Markdown。PDF 掃描影像請先轉成文字。請在對方同意收音與符合面試規則的場次使用。
+
+語音辨識在本機執行。雲端模式會送出待譯原文、與回答相關的履歷／職缺和對話，以及摘要使用的定稿文字。原始錄音不寫入磁碟。Windows 使用者資料目錄保存 SQLite 以及模型設定；解除安裝程式保留個人的資料。第二台電腦須另外選擇裝置與設定憑證。桌面正式版目前以各機本機紀錄為主。
+
+## 從原始碼建置
+
+建置機需 Windows x64、PowerShell、.NET 10 SDK、Python 3.11 x64、7-Zip 與網路。使用者安裝建置完成的 EXE 後只需設定所選的文字模型服務。
+
+```powershell
+git clone https://github.com/anan1999/intervu.git
+cd intervu
+.\scripts\Build-Windows.ps1
+```
+
+建置腳本會檢查 Electron、內嵌 Python、NSIS 和 Whisper 權重的 SHA-256，依鎖定版本安裝 Python 套件，然後產生 Windows 安裝檔及 `dist/SHA256SUMS.txt`。已置入 `sample/` 的中、英文 WAV 是可公開的虛構測試語句。若要重製，在有英文與台灣中文 SAPI 語音的機器執行 `powershell.exe -File scripts/New-Sample.ps1`。
+
+## 測試與架構
+
+- `tests/acceptance.py` 透過實際語音引擎與本機文字模型測試辨識、雙向翻譯、履歷回答、追問、摘要、SQLite 重開。參考腳本說明及 `--help`。
+- `tests/live_audio.py` 透過指定的 WASAPI 輸出與實體麥克風做裝置測試。資料為辨識命中結果與音量；需由真人或獨立可聽的聲源說出指定測試句。
+- [設計與規劃](design-demos/architecture.md) 包含後續架構選項。[原始介面預覽包](intervu-preview.zip) 使用虛構資料，解壓後開啟 `business/index.html`。
+- [第三方元件與授權](THIRD-PARTY.md) · [Apache 2.0](LICENSE)
