@@ -11,3 +11,7 @@ __pycache__/
 !sample/*.wav
 *.gguf
 *.log
+# Personal resumes dropped beside the application sources
+/*.pdf
+/*.docx
+/private/
