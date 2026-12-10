@@ -59,13 +59,14 @@ def transcriber(model_path, langs):
     model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
                          cpu_threads=min(8, os.cpu_count() or 2), local_files_only=True)
 
-    def recognize(role, pcm, start_ms):
+    def recognize(role, pcm, start_ms, alternative=""):
         lang = langs[role]
         parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang,
-                                       beam_size=3, condition_on_previous_text=False, vad_filter=False)
+                                       beam_size=3, condition_on_previous_text=False, vad_filter=False,
+                                       hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
         text = "".join(p.text for p in parts).strip()
         if text:
-            emit("segment", role=role, ms=start_ms, lang=info.language,
+            emit("segment", role=role, ms=start_ms, lang=info.language, alternative=alternative,
                  text=convert(text) if info.language == "zh" else text)
     return recognize
 
@@ -126,6 +127,16 @@ class Utterance:
 
 def capture(args, pa, api, recognize, on_ready=None):
     import numpy as np
+    captions=None
+    if getattr(args,"model",None) and not on_ready:
+        try:
+            import importlib.util
+            spec=importlib.util.spec_from_file_location("desk_streaming",Path(__file__).with_name("streaming.py"))
+            module=importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            captions=module.CaptionStream(args.model.parent/"stream-zh-en")
+        except Exception as exc:
+            emit("warning",message="Live preview unavailable: "+str(exc))
     if args.loop < 0:
         args.loop = pa.get_default_wasapi_loopback()["index"]
     if args.mic < 0:
@@ -152,10 +163,10 @@ def capture(args, pa, api, recognize, on_ready=None):
                 emit("warning", message="辨識失敗：" + str(exc))
     thread = threading.Thread(target=run_asr)
     thread.start()
-    def enqueue(role, utterance):
+    def enqueue(role, utterance, alternative=""):
         if utterance is not None:
             try:
-                jobs.put_nowait((role, *utterance))
+                jobs.put_nowait((role, *utterance, alternative))
             except queue.Full:
                 emit("warning", message="辨識佇列已滿，音訊缺段，請使用較快的辨識模型。")
     def build_stream(role, idx):
@@ -210,12 +221,28 @@ def capture(args, pa, api, recognize, on_ready=None):
             if ms-last_meter.get(role,-1000) >= 400:
                 emit("level", role=role, rms=round(rms,5))
                 last_meter[role] = ms
-            enqueue(role, segments[role].push(x, rms >= .003, ms))
+            segment=segments[role]
+            was_active=bool(segment.frames)
+            packet=segment.push(x, rms >= .003, ms)
+            alternative=""
+            if captions and role=="interviewer" and (was_active or segment.frames):
+                try:
+                    audio=x if was_active else np.concatenate(segment.frames)
+                    value=captions.push(to_16k(audio,segment.rate))
+                    if value:
+                        emit("partial",role=role,ms=segment.start,text=value)
+                    if packet:
+                        alternative=captions.text
+                        captions.reset()
+                except Exception as exc:
+                    emit("warning",message="Live preview unavailable: "+str(exc))
+                    captions=None
+            enqueue(role, packet, alternative)
     finally:
         for stream in streams:
             stream.close()
         for role, segment in segments.items():
-            enqueue(role, segment.flush())
+            enqueue(role, segment.flush(), captions.text if captions and role=="interviewer" else "")
         jobs.put(None)
         thread.join()
 

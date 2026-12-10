@@ -4,7 +4,7 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 
 ## 安裝與第一次使用
 
-1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載 `Intervu-Desk-0.3.0-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
+1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載 `Intervu-Desk-0.4.0-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
 2. 從開始功能表開啟 **Intervu Desk**。「免模型示範」可以先看操作。要跑真正的翻譯與回答，先到「AI 與裝置」選文字模型。
 3. 在「AI 與裝置」選擇下方任一種文字模型，按「測試模型連線」。
 
@@ -25,7 +25,7 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 ## 用自己的履歷做音檔演練
 
 1. 在「準備資料」匯入履歷，選一個模擬職缺，或貼入自己的職缺內容。可直接修改匯入文字。
-2. 按 **一鍵 Codex 演練**。此按鈕使用這台電腦的 Codex 登入和 Windows 中英文文字轉語音語音包。Desk 將履歷節錄、職缺與演練對話交給 Codex；音檔由本機生成並辨識。
+2. 按 **一鍵 AI 演練**。此按鈕使用選定的文字模型和 Windows 中英文語音包。Desk 將履歷節錄、職缺與演練對話交給所選供應商；音檔由本機生成並辨識。
 3. 完成後自動開啟「演練回放」。播放英文題目、中文模擬發言及英文追問，展開回答下的「履歷原文」可查看高亮引用與前後文。演練會保留在「面後回顧」，也可匯出 Markdown。
 
 回答中的量測數字使用匯入文字的原始值與單位。額外推算的百分比及缺少原文支持的解釋會被排除。來源位置對應 PDF 或 DOCX **抽取後的文字**。本機演練紀錄包含當時的履歷、職缺、合成音檔與逐字稿，保存在應用程式的 Windows 使用者資料目錄。
@@ -51,8 +51,16 @@ cd intervu
 
 ## 自己作答 / Answer-first practice
 
-在準備資料頁匯入履歷、選職缺，按「開始自己作答」。第一題和追問都可以打字，或用 Windows 預設麥克風錄音（每題最長兩分鐘）。停止錄音後可編輯辨識稿。只有按「確認回答」才會把定稿送給 Codex。回放會標出一句原話，附上重練原因、練習方式及對應錄音。中途離開可從準備頁繼續；右上角可切換繁體中文與 English。
+在準備資料頁匯入履歷、選職缺，按「開始自己作答」。第一題和追問都可以打字，或用 Windows 預設麥克風錄音（每題最長兩分鐘）。停止錄音後可編輯辨識稿。只有按「確認回答」才會把定稿送給選定的模型。回放會標出一句原話，附上重練原因、練習方式及對應錄音。中途離開可從準備頁繼續；右上角可切換繁體中文與 English。
 
-Install the Windows x64 setup from Releases, install the official Codex CLI and run `codex login` with your ChatGPT account. In **Preparation**, import a résumé, choose a role and select **Start answering**. Type or record each answer, edit the transcript and confirm. Codex asks a follow-up based on your confirmed words. Replay highlights one original sentence, explains why to revisit it and links back to the answer. The interface language is saved on this PC.
+Install the Windows x64 setup from Releases, install the official Codex CLI and run `codex login` with your ChatGPT account. In **Preparation**, import a résumé, choose a role and select **Start answering**. Type or record each answer, edit the transcript and confirm. Your selected provider asks a follow-up based on your confirmed words. Replay highlights one original sentence, explains why to revisit it and links back to the answer. The interface language is saved on this PC.
 
 The opening question uses résumé excerpts and role details. Follow-up and coaching requests use confirmed answers and interview questions. Recordings, unconfirmed drafts and original speech recognition text stay in your Windows user profile. Audio playback is available for answers you recorded.
+
+## 即時字幕與模型設定 / Live captions and model settings
+
+在「AI 與裝置」選 Codex、OpenAI API 或本機相容服務，儲存後即時面談、音檔演練與自己作答都會採用同一來源。Codex 可從這台電腦的模型清單選擇，或輸入模型 ID，並選該模型支援的思考程度。選「模型預設」會讓 CLI 決定。按「測試模型連線」可確認登入、模型與額度。初次使用預設採用 Codex。
+
+During live interviews, provisional captions and related résumé excerpts appear locally. Final transcripts, translations and verified answers follow. Earlier questions remain on the desk when a new question arrives. In **AI and devices**, choose your provider and model. For Codex, set the reasoning effort and use **Test model connection** to check access on this PC.
+
+四個 Codex 模型／思考組合的同題回答，以及雙語面談的畫面耗時，可參閱[實測報告](docs/benchmark-v0.4.0.md)。

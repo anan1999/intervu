@@ -10,10 +10,11 @@ public sealed class LanguageModel
     private static readonly HttpClient Client=new(new HttpClientHandler { AllowAutoRedirect=false }) { Timeout=TimeSpan.FromMinutes(3) };
     private readonly Uri? endpoint;
     private readonly bool codex;
-    private readonly string model,key;
-    public LanguageModel(string provider,string address,string model,string key)
+    private readonly string model,key,effort;
+    public LanguageModel(string provider,string address,string model,string key,string effort="low")
     {
-        this.model=model.Trim(); this.key="";
+        if(effort is not ("" or "minimal" or "low" or "medium" or "high" or "xhigh" or "max" or "ultra"))throw new ArgumentException("Unsupported reasoning effort.");
+        this.effort=effort; this.model=model.Trim(); this.key="";
         codex=provider=="codex";
         if(codex)return;
         if (string.IsNullOrWhiteSpace(model)) throw new ArgumentException("請填寫模型名稱");
@@ -35,13 +36,15 @@ public sealed class LanguageModel
         var token=timeout.Token;
         if(codex){
             if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("需要 Windows Codex CLI");
-            var reply=await CodexModel.Ask(system,user,model,token);
+            var reply=await CodexModel.Ask(system,user,model,effort,token);
             delta?.Invoke(reply);
             return reply;
         }
         using var request=new HttpRequestMessage(HttpMethod.Post,endpoint);
         if(key.Length>0)request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
-        request.Content=JsonContent.Create(new {model,stream=true,max_tokens=limit,messages=new[]{new{role="system",content=system},new{role="user",content=user}}});
+        var body=new Dictionary<string,object>{{"model",model},{"stream",true},{"messages",new[]{new{role="system",content=system},new{role="user",content=user}}}};
+        body[endpoint!.Host=="api.openai.com"?"max_completion_tokens":"max_tokens"]=endpoint.Host=="api.openai.com"?Math.Max(limit,1600):limit;
+        request.Content=JsonContent.Create(body);
         using var response=await Client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
         if(!response.IsSuccessStatusCode)throw new InvalidOperationException($"模型回應 HTTP {(int)response.StatusCode}。請確認模型、額度與連線。");
         using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(token));

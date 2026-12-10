@@ -23,7 +23,7 @@ internal static class GroundedReply
     static readonly Regex Causal=new(@"\b(?:caus\w*|because|hence|therefore|consequently|attribut\w*|thanks to|due to|account(?:s|ed)? for|(?:carr(?:y|ied)|carries) over|translat\w* into|explain\w*|result(?:s|ed)? in|led to|lead(?:s)? to|responsible for|made|mak(?:e|es)|sav(?:e|ed|es)|cut|cuts|boost\w*|reduc(?:e|es|ed)|improv(?:e|es|ed)|allow(?:s|ed)?|enabl\w*|drov(?:e)|drives?|yield(?:s|ed)?|contribut\w*|by switching)\b|導致|造成|因此|因為|归因|歸因|得益|帶來|带来|使得|節省|使.{0,10}(?:下降|提升|降低)",RegexOptions.IgnoreCase);
     const string Instructions="""
         Give a grounded English interview response as JSON {"fragments":["..."],"next":"...", "proposal":"I would ..."}.
-        Choose up to three short contiguous verbatim fragments from the supplied resume passages that answer the current question or follow-up.
+        Answer the exact question first. For a method question omit unrelated metrics. For a numeric question include the requested metric, values and scope. Prefer one directly relevant sentence; use additional evidence only if necessary. Choose up to three short contiguous verbatim fragments from the supplied resume passages that answer the current question or follow-up.
         Prefer complete first-person statements or neutral metric and unit phrases: preserve exact values, precision, units, direction, scope and metric labels. Use the original language.
         Do not calculate percentages, deltas or ratios. Do not infer a causal mechanism or how much of one measurement explains another.
         When a source says a change reduced a metric, copy just the observational metric phrase, omitting the causal subject and verb.
@@ -36,7 +36,10 @@ internal static class GroundedReply
     {
         var input=JsonSerializer.Serialize(new{resume=passages,job,dialogue,question});
         var raw=await model.Ask(Instructions,input,480,ct);
-        return Validate(raw,resume,passages);
+        var reply=Validate(raw,resume,passages);
+        if(Regex.IsMatch(question,@"(?:prov(?:e|es)|establish|demonstrate).{0,70}(?:caus|responsible|resulted)|(?:證明|证明).{0,40}(?:導致|造成|导致|因果)",RegexOptions.IgnoreCase))
+            return reply with {Text="The measured difference alone does not establish a cause. "+reply.Text};
+        return reply;
     }
     internal static VerifiedReply Validate(string raw,string resume,string[] passages)
     {

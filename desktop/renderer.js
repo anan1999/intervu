@@ -27,7 +27,7 @@ function prep(){
   return head(T("面談準備"),T("匯入履歷與職缺，確認文字後開始。"))+
     pane(T("面談名稱"),("<input id=\"title\" placeholder=\""+T("職缺或公司名稱")+"\" value=\"")+esc(state.title)+'">')+
     '<div class="prepgrid">'+["resume","job"].map((id,i)=>pane(i?T("目標職缺"):T("我的履歷"),(i?jobPicker():"")+btn("import-"+id,T("匯入 PDF、DOCX 或文字"))+'<textarea id="'+id+'" maxlength="100000" aria-label="'+(i?T("職缺說明"):T("履歷"))+'">'+esc(state[id])+'</textarea>')).join("")+'</div>'+
-    practiceEntry()+pane(T("音檔演練"),("<p>"+T("使用已登入的 Codex，將履歷節錄和職缺送出以產生提問與追問。雙語合成音檔、回答與引用保存在這台電腦。")+"</p>")+btn("rehearse",T("一鍵 Codex 演練"),true))+
+    practiceEntry()+pane(T("音檔演練"),("<p>"+bi("使用選定的文字模型產生提問、追問與回答。錄音和引用保存在此機。","Use your selected text provider for questions, follow-ups and answers. Recordings and citations stay on this computer.")+"</p>")+btn("rehearse",bi("一鍵 AI 演練","Run AI walkthrough"),true))+
     '<div class="tools">'+btn("preview",T("免模型示範"))+btn("profile",T("載入範例資料"))+btn("prepare",T("產生練習題"))+btn("fixture",T("用示例音檔測模型"))+btn("begin",T("開始雙音源面談"))+'</div>'+(state.practice?pane(T("面談前練習"),'<p class="asr">'+esc(state.practice)+'</p>'):'');
 }
 function live(){
@@ -35,21 +35,28 @@ function live(){
   const me=state.rows.filter(t=>t.role==="candidate").at(-1);
   const lastQuestion=state.rows.find(t=>t.id===state.focus);
   return head(T("面談工作台"),state.active?T("雙向辨識與翻譯"):T("尚未開始收音"))+("<div class=\"grid deskgrid\"><div class=\"stack\"><section class=\"pane question\"><span class=\"labels\">"+T("面試官原話")+"</span>")+
-    (them?'<h2 class="quote" lang="'+(them.lang==="zh"?"zh-Hant-TW":"en")+'">'+esc(them.text)+'</h2><p class="zh">'+esc(them.translation||T("翻譯中…"))+'</p>':("<p class=\"liveblank\">"+T("等待對方發言")+"</p>"))+("</section><section class=\"pane answer\"><span class=\"labels\">"+T("根據履歷的回答建議")+"</span>")+
+    liveCue(them)+(them?'<h2 class="quote" lang="'+(them.lang==="zh"?"zh-Hant-TW":"en")+'">'+esc(them.text)+'</h2><p class="zh">'+esc(them.translation||T("翻譯中…"))+'</p>':(state.partial?"":("<p class=\"liveblank\">"+T("等待對方發言")+"</p>")))+("</section><section class=\"pane answer\"><span class=\"labels\">"+T("根據履歷的回答建議")+"</span>")+
     (lastQuestion?'<p class="muted">'+clock(lastQuestion.ms)+'　'+esc(lastQuestion.text)+'</p>':'')+'<p id="draft" class="suggest" lang="en">'+esc(lastQuestion?.answer||T("等待問題…"))+'</p>'+(lastQuestion?.evidence?("<details><summary>"+T("本題提供給模型的履歷段落")+"</summary><p class=\"asr\">")+esc(lastQuestion.evidence)+'</p></details>':'')+'</section></div><div class="stack">'+pane(T("雙音軌輸入"),["interviewer","candidate"].map((k,i)=>'<div class="meterrow">'+(i?T("麥克風"):T("系統音訊"))+'<meter id="'+k+'" min="0" max="0.12" value="'+(state.rms[k]||0)+'"></meter></div>').join(""))+
-  pane(T("我的最近實答"),me?'<p class="last">'+esc(me.text)+'</p><p>'+esc(me.translation||T("翻譯中…"))+'</p>':("<p>"+T("等待發言")+"</p>"))+'</div></div><div class="tools">'+(state.active?btn("stop",T("結束並保存"),true):btn("prep",T("回到準備資料")))+'</div>';
+  pane(T("我的最近實答"),me?'<p class="last">'+esc(me.text)+'</p><p>'+esc(me.translation||T("翻譯中…"))+'</p>':("<p>"+T("等待發言")+"</p>"))+'</div></div>'+priorTurns(them)+'<div class="tools">'+(state.active?btn("stop",T("結束並保存"),true):btn("prep",T("回到準備資料")))+'</div>';
 }
 const langs=(id,v)=>'<label>'+({them:T("面試官說"),me:T("我說")}[id])+'<select id="'+id+'">'+[["en",T("英文")],["zh",T("中文")],["auto",T("自動辨識")]].map(([k,n])=>'<option value="'+k+'" '+(k===v?"selected":"")+'>'+n+'</option>').join("")+'</select></label>';
+function effortOptions(model,chosen){
+ const levels=state.config.catalog?.find(m=>m.id===model)?.levels||["low","medium","high","xhigh","max","ultra"];
+ return ["",...levels].map(v=>'<option value="'+esc(v)+'" '+(v===chosen?"selected":"")+'>'+esc(v||bi("模型預設","Model default"))+'</option>').join("");
+}
 function setup(){
  const c=state.config;
  const device=(loop)=>{const key=loop?"loop":"mic";return '<label>'+(loop?T("系統播放回送"):T("我的麥克風"))+'<select id="'+key+("\"><option value=\"-1\">"+T("Windows 預設裝置")+"</option>")+state.devices.filter(d=>d.loop===loop).map(d=>'<option value="'+d.index+'" '+(d.index===Number(state[key])?"selected":"")+'>'+esc(d.name)+'</option>').join("")+'</select></label>';};
  const sources=[["local",T("Ollama 或本機相容服務")],["codex",T("Codex · ChatGPT 訂閱")],["openai","OpenAI API"]];
  const picker=("<label>"+T("來源")+"<select id=\"provider\">")+sources.map(([k,n])=>'<option value="'+k+'" '+(c.provider===k?"selected":"")+'>'+n+'</option>').join("")+'</select></label>';
  const local=("<label>"+T("本機服務位址")+"<input id=\"url\" value=\"")+esc(c.url)+'"></label>';
- const model=("<label>"+T("模型名稱")+"<input id=\"model\" placeholder=\"")+(c.provider==="codex"?T("留白使用 Codex 預設模型"):T("輸入已啟用的模型名稱"))+'" value="'+esc(c.model)+'"></label>';
+ const catalog=c.catalog||[];
+ const modelList=c.provider==="codex"?'<datalist id="model-options">'+catalog.map(m=>'<option value="'+esc(m.id)+'"></option>').join("")+'</datalist>':"";
+ const model=("<label>"+T("模型名稱")+"<input id=\"model\" list=\"model-options\" placeholder=\"")+(c.provider==="codex"?T("留白使用 Codex 預設模型"):T("輸入已啟用的模型名稱"))+'" value="'+esc(c.model)+'"></label>';
  const key=("<label>"+T("OpenAI API 金鑰")+"<input id=\"key\" type=\"password\" autocomplete=\"off\" placeholder=\"")+(c.hasKey?T("已保存在此機，留白沿用"):T("輸入 API 金鑰"))+'"></label>';
  const guidance={local:T("使用這台電腦的文字模型服務。"),codex:T("由這台電腦上的官方 Codex CLI 使用 ChatGPT 登入。第一次使用請執行 codex login。待譯原文、履歷節錄、面談問題與摘要內容會送到 Codex，使用訂閱額度。"),openai:T("原文、相關履歷節錄、面談問題與摘要內容會送到 OpenAI。費用計入你的 API 帳戶。")};
- const fields=picker+(c.provider==="local"?local:"")+model+(c.provider==="openai"?key:"")+'<p class="muted">'+guidance[c.provider]+'</p><div class="flex">'+btn("save",T("儲存"))+btn("check",T("測試模型連線"),true)+'</div>';
+ const effort=c.provider==="codex"?'<label>'+bi("思考程度","Reasoning effort")+'<select id="effort">'+effortOptions(c.model,c.effort??"low")+'</select></label>':"";
+ const fields=picker+(c.provider==="local"?local:"")+model+modelList+effort+(c.provider==="openai"?key:"")+'<p class="muted">'+guidance[c.provider]+'</p><div class="flex">'+btn("save",T("儲存"))+btn("check",T("測試模型連線"),true)+'</div>';
  return head(T("AI 與裝置"),T("語音在本機辨識。選擇翻譯、回答與摘要使用的文字模型。"))+'<div class="settings">'+pane(T("文字模型"),fields)+
  pane(T("雙音源"),device(true)+device(false)+langs("them",state.them)+langs("me",state.me)+'<div class="flex">'+btn("devices",T("重新列出裝置"))+btn("probe",T("實測雙音源"),"cmd")+("</div><p class=\"muted\">"+T("實測會播放英文問題，再提示你說中文。無需文字模型。只保存命中結果。")+"</p>"))+'</div>';
 }
@@ -83,13 +90,13 @@ function render(){
 }
 async function page(p){state.page=p;if(p==="review"){state.history=await call("history");if(!state.review&&state.history.length)state.review=await call("get",{id:state.history[0].id});}render();}
 async function settings(){
- const v={provider:$("provider").value,url:$("url")?.value.trim()||state.config.url,model:$("model").value.trim(),key:$("key")?.value||""};
+ const v={provider:$("provider").value,url:$("url")?.value.trim()||state.config.url,model:$("model").value.trim(),effort:$("effort")?.value??"low",key:$("key")?.value||""};
  state.config=await call("saveConfig",v);
 }
 async function start(demo){
  if(state.active)throw Error(T("請先結束目前場次"));
  if(demo){Object.assign(state,await call("sample"));}
- state.rows=[];state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
+ state.rows=[];state.partial=null;state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
  state.active=await call("start",{title:state.title||new Date().toLocaleString(),resume:state.resume,job:state.job,mic:state.mic,loop:state.loop,them:state.them,me:state.me,demo});
  await page("live");
 }
@@ -101,6 +108,7 @@ document.addEventListener("change",e=>{
    state.job=state.role===""?(state.customJob||""):[T(roles[Number(state.role)][0]),roles[Number(state.role)][1]].join("\n");
    render();return;
  }
+ if(e.target.id==="model"&&$("effort")){$("effort").innerHTML=effortOptions(e.target.value.trim(),$("effort").value);return;}
  if(e.target.id!=="provider")return;
  const next=e.target.value;
  state.config={...state.config,provider:next,url:$("url")?.value||state.config.url,model:next==="local"?"qwen2.5:3b":""};
@@ -115,7 +123,7 @@ document.addEventListener("click",async e=>{
  else if(a==="profile"){Object.assign(state,await call("sample"));state.role="";state.customJob=state.job;}
  else if(a==="rehearse"){
    if(!state.resume.trim()||!state.job.trim())throw Error(T("請先匯入履歷並選擇職缺。"));
-   status(T("正在啟動 Codex 演練"));render();
+   status(bi("正在啟動演練","Starting walkthrough"));render();
    const id=await call("rehearse",{resume:state.resume,job:state.job,title:state.title.trim()||(state.role?roles[Number(state.role)][0]:T("自訂職缺"))});
    state.review=await call("get",{id});await page("review");status(T("演練已保存"));
  }
@@ -138,14 +146,14 @@ window.desk.onEvent(e=>{
  if(e.evt==="probe"){note(e.message);return;}
  if(e.evt==="coreLost"){state.active="";status(T("場次服務已停止"));note(T("可到回顧頁重新讀取已保存資料"));render();return;}
  if(e.evt==="warning"){note([state.notice,e.message].filter(Boolean).slice(-2).join("\n").slice(-550));return;}
- if(e.evt==="audio"){if(e.type==="level"){state.rms[e.role]=e.rms;if($(e.role))$(e.role).value=e.rms;}if(e.type==="ready")status(T("正在收音"));if(e.type==="warning"||e.type==="error")note(e.message);return;}
+ if(e.evt==="audio"){if(e.type==="partial"&&e.role==="interviewer"){state.partial=e;if(state.page==="live")render();return;}if(e.type==="level"){state.rms[e.role]=e.rms;if($(e.role))$(e.role).value=e.rms;}if(e.type==="ready")status(T("正在收音"));if(e.type==="warning"||e.type==="error")note(e.message);return;}
  if(e.evt==="audioClosed"){status(T("收音已停止，可結束並保存"));return;}
- if(e.evt==="segment"){state.rows.push({id:e.turn,role:e.role,ms:e.ms,text:e.text,lang:e.lang,translation:"",answer:""});}
+ if(e.evt==="segment"){if(e.role==="interviewer"&&state.partial?.ms<=e.ms)state.partial=null;state.rows.push({id:e.turn,role:e.role,ms:e.ms,text:e.text,lang:e.lang,translation:"",answer:""});}
  else {const r=state.rows.find(t=>t.id===e.turn);if(!r)return;
    if(e.evt==="translation")r.translation=e.text;
    if(e.evt==="answerStart"){r.evidence=e.evidence;state.focus=r.id;}
    if(e.evt==="answerDelta"){state.focus=r.id;r.answer+=e.text;if(state.page==="live"&&$("draft"))$("draft").textContent=r.answer;return;}
-   if(e.evt==="answer"){state.focus=r.id;r.answer=e.text;}
+   if(e.evt==="answer"){r.answer=e.text;}
    if(e.evt==="answerCancelled")r.answer="";
  }
  if(state.page==="live")render();

@@ -125,10 +125,10 @@ const interfaceCopy={
  "正在收音": "Listening",
  "收音已停止，可結束並保存": "Capture stopped. Finish and save when ready",
  "請先完成目前場次": "Finish the current session first",
- "Codex 正在根據履歷與職缺出題": "Codex is preparing a question based on your résumé and role",
+ "模型正在根據履歷與職缺出題": "The model is preparing a question based on your résumé and role",
  "正在辨識英文題目、核對回答依據": "Transcribing the English question and checking sources",
  "正在辨識模擬應試者的中文發言": "Transcribing the simulated candidate’s Chinese answer",
- "Codex 正在根據上一輪內容追問": "Codex is preparing a follow-up based on the previous turn"
+ "模型正在根據上一輪內容追問": "The model is preparing a follow-up based on the previous turn"
 };
 Object.assign(interfaceCopy,{
  "請先設定模型": "Configure the model first",

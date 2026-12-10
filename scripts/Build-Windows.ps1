@@ -52,6 +52,25 @@ $hashes=@{
   'vocabulary.txt'='34CE3FE1C5041027B3F8D42912270993F986DBC4BB34CF27F951E34A1E453913'
 }
 foreach($n in $hashes.Keys){Fetch "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/$n" "$model/$n" $hashes[$n]}
+$streamName='sherpa-onnx-streaming-zipformer-small-bilingual-zh-en-2023-02-16'
+$streamDir=New-Item -Force -ItemType Directory "$stage/models/stream-zh-en"
+$streamHashes=@{
+  'decoder-epoch-99-avg-1.onnx'='89BE509A83175261695BDEF5FD1C7B9AB1129A663D1284E7BA9F8507B21E0906'
+  'encoder-epoch-99-avg-1.int8.onnx'='DB6F51551762E40E549166FE041EA3E45464370B595E9AD23F06478EC3794FBB'
+  'joiner-epoch-99-avg-1.int8.onnx'='BDDA356D6F9B8C2D7CEE9EE0E26075FA537490F7FD06520BE408D287073667B9'
+  'tokens.txt'='A8E0E4EC53810E433789B54A5C0134A7EAA2FFCA595A6334D54C00DA858841D3'
+}
+$missing=@($streamHashes.Keys | Where-Object {!(Test-Path "$streamDir/$_") -or (Get-FileHash "$streamDir/$_").Hash -ne $streamHashes[$_]})
+if($missing.Count){
+  Fetch "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$streamName.tar.bz2" "$cache/stream-small.tar.bz2" '2B7C63322B32E5E0F2526043A1103366119CA58DD615CD7105A37C01DB9553D7'
+  & tar -xf "$cache/stream-small.tar.bz2" -C $streamDir.FullName --strip-components 1 @($missing | ForEach-Object {"$streamName/$_"})
+  if($LASTEXITCODE){throw 'Streaming model extraction failed'}
+  foreach($n in $missing){if((Get-FileHash "$streamDir/$n").Hash -ne $streamHashes[$n]){throw "Streaming model checksum failed for $n"}}
+}
+if(!(Test-Path "$stage/stream-engine/sherpa_onnx-1.12.40.dist-info/METADATA") -or !(Test-Path "$stage/stream-engine/sherpa_onnx_core-1.12.40.dist-info/METADATA")){
+  & $Python -m pip install --disable-pip-version-check --only-binary=:all: --upgrade --no-compile --target "$stage/stream-engine" sherpa-onnx==1.12.40 sherpa-onnx-core==1.12.40
+  if($LASTEXITCODE){throw 'Streaming engine installation failed'}
+}
 & $Dotnet publish core/Intervu.csproj -c Release -r win-x64 --self-contained true -o "$stage/core"
 if($LASTEXITCODE){throw 'Core publish failed'}
 if(Test-Path $payload){$payload=Join-Path $build ("installer-payload-"+[guid]::NewGuid().ToString("N"));$assets=Join-Path $payload 'resources'}
@@ -59,10 +78,10 @@ New-Item -Force -ItemType Directory $payload,$assets | Out-Null
 SyncDir "$build/electron" $payload
 Move-Item -LiteralPath "$payload/electron.exe" -Destination "$payload/Intervu Desk.exe"
 New-Item -ItemType Directory -Force "$assets/app","$assets/sample","$assets/licenses" | Out-Null
-foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','self-practice.cjs','practice-ui.js','i18n.js','renderer.js','desk.css','index.html')){
+foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','self-practice.cjs','practice-ui.js','i18n.js','live-cues.js','renderer.js','desk.css','index.html')){
   Copy-Item -LiteralPath "$root/desktop/$file" -Destination "$assets/app"
 }
-foreach($d in @('core','python','models')){SyncDir "$stage/$d" "$assets/$d"}
+foreach($d in @('core','python','models','stream-engine')){SyncDir "$stage/$d" "$assets/$d"}
 foreach($file in @('profile.json','turns.json','question.wav','response.wav','followup.wav')){
   Copy-Item -LiteralPath "$root/sample/$file" -Destination "$assets/sample"
 }
@@ -70,7 +89,7 @@ foreach($file in @('InterviewCopilot-MIT.txt','jt-live-whisper-Apache-2.0.txt','
   Copy-Item -LiteralPath "$root/licenses/$file" -Destination "$assets/licenses"
 }
 New-Item -Type Directory -Force "$assets/audio","$assets/design-demos/business" | Out-Null
-Copy-Item -LiteralPath audio/worker.py -Destination "$assets/audio"
+Copy-Item -LiteralPath audio/worker.py,audio/streaming.py -Destination "$assets/audio"
 Copy-Item -LiteralPath LICENSE,THIRD-PARTY.md -Destination "$assets/licenses"
 Copy-Item -LiteralPath design-demos/type.css -Destination "$assets/design-demos"
 foreach($file in @('studio.css','studio.js','desk.html')){Copy-Item -LiteralPath "design-demos/business/$file" -Destination "$assets/design-demos/business"}
@@ -79,7 +98,7 @@ $list="$build/uninstall-$buildId.nsh"
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {'Delete "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 $entries+=@(Get-ChildItem -LiteralPath $payload -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {'RMDir "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 [IO.File]::WriteAllLines($list,[string[]]$entries,[Text.UTF8Encoding]::new($true))
-$out="$dist/Intervu-Desk-0.3.0-win-x64-Setup.exe"
+$out="$dist/Intervu-Desk-0.4.0-win-x64-Setup.exe"
 & "$build/nsis/makensis.exe" /NOCD /V2 ("/DPAYLOAD=.build\"+[IO.Path]::GetFileName($payload)) "/DOUTFILE=.build\Intervu-$buildId.exe" "/DFILELIST=.build\uninstall-$buildId.nsh" 'packaging\desk.nsi'
 if($LASTEXITCODE){throw 'NSIS build failed'}
 Move-Item -Force -LiteralPath "$build/Intervu-$buildId.exe" -Destination $out

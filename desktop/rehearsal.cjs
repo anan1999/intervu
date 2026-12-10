@@ -91,7 +91,7 @@ async function run({root,resume,job,title,model,request,audio,modelPath,progress
    return reply;
  }
  try{
-   progress("Codex 正在根據履歷與職缺出題");
+   progress("模型正在根據履歷與職缺出題");
    const first=await request("rehearseQuestion",{...context,dialogue:""});
    progress("正在辨識英文題目、核對回答依據");
    const q=await clip(first,"interviewer","en");
@@ -99,7 +99,7 @@ async function run({root,resume,job,title,model,request,audio,modelPath,progress
    progress("正在辨識模擬應試者的中文發言");
    const candidate=await clip(reflections[reply.next]||"我會先核對這份經驗的細節，再說明我的判斷。","candidate","zh");
    const dialogue=JSON.stringify({firstQuestion:q.text,firstSuggestedAnswer:q.answer,simulatedSpokenReply:candidate.text});
-   progress("Codex 正在根據上一輪內容追問");
+   progress("模型正在根據上一輪內容追問");
    const follow=await request("rehearseQuestion",{...context,dialogue});
    const second=await clip(follow,"interviewer","en");
    await answer(second,dialogue);

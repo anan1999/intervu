@@ -20,6 +20,21 @@ async function poll(fn,limit=60000){
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
  await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(process.argv[4]==='settings'){
+   await click('[data-page=setup]');
+   const select=(id,v)=>ev("(()=>{const f=document.getElementById("+JSON.stringify(id)+");f.value="+JSON.stringify(v)+";f.dispatchEvent(new Event('change',{bubbles:true}))})()");
+   await select('provider','codex');await select('model','gpt-6.2-astra');await select('effort','medium');
+   await click('[data-action=save]');await poll(()=>ev("!state.busy"));
+   await cmd('Page.reload');await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+   await click('[data-page=setup]');
+   if(!await ev("document.getElementById('model').value==='gpt-6.2-astra'&&document.getElementById('effort').value==='medium'"))throw Error('Model and effort did not survive restart');
+   await select('locale','en');await select('provider','openai');
+   if(!await ev("!!document.querySelector('#key')&&!document.querySelector('#effort')"))throw Error('API provider controls');
+   await select('provider','local');
+   if(!await ev("!!document.querySelector('#url')&&!document.querySelector('#key')"))throw Error('Local provider controls');
+   if(errors.length)throw Error(errors.join(', '));console.log('Installed provider controls, model/effort persistence and English UI passed.');
+   await cmd('Page.close');ws.close();return;
+ }
  if(selfTest){
    const waitUi=(expr)=>poll(async()=>{
      const error=await ev("document.querySelector('#notice')?.textContent||''");
@@ -93,7 +108,7 @@ async function poll(fn,limit=60000){
  }
  await click('[data-page=setup]');
  if(process.argv[4]==='codex')await ev("const select=document.querySelector('#provider');select.value='codex';select.dispatchEvent(new Event('change',{bubbles:true}))");
- else await ev("document.querySelector('#url').value='http://127.0.0.1:18497/v1';document.querySelector('#model').value='desk-test'");
+ else await ev("const provider=document.querySelector('#provider');provider.value='local';provider.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#url').value='http://127.0.0.1:18497/v1';document.querySelector('#model').value='desk-test'");
  await click('[data-action=check]');
  await poll(async()=>{const state=await ev("({notice:document.getElementById('notice').textContent,status:document.getElementById('status').textContent})");if(state.status==='請檢查設定')throw Error(state.notice);return state.notice.includes('連線成功');},180000);
  await click('[data-page=prep]');await click('[data-action=fixture]');

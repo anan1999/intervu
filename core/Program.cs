@@ -16,22 +16,24 @@ LanguageModel? llm=null;
 string live="";
 var jobs=new List<Task>();
 var translationGate=new SemaphoreSlim(1);
-CancellationTokenSource? pendingAnswer=null;
+var answerSlots=new SemaphoreSlim(2);
 string Str(JsonElement e,string name,string fallback="")=>e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()!:fallback;
 bool Question(string text)=>QuestionDetector.IsQuestion(text)||text.TrimEnd().EndsWith('？')||text.TrimEnd().EndsWith('?')
-    ||Regex.IsMatch(text.Trim(),@"^(為什麼|为什么|怎麼|如何|為何|請說明|請分享|可以談|why\b|how so\b|what else\b|give an example\b)",RegexOptions.IgnoreCase);
+    ||InterviewIntent.ChineseQuestion(text)||Regex.IsMatch(text.Trim(),@"^(為什麼|为什么|怎麼|如何|為何|請說明|請分享|可以談|why\b|how so\b|what else\b|give an example\b)",RegexOptions.IgnoreCase);
 void Warn(string id,long turn,string task,Exception e)=>Emit(new{evt="warning",meeting=id,turn,task,message=e.Message});
-async Task Translate(LanguageModel model,string id,long turn,string lang,string text)
+async Task Translate(LanguageModel model,string id,long turn,string lang,string text,string alternative)
 {
     await translationGate.WaitAsync();
     try{
         var target=lang=="zh"?"natural English":"Traditional Chinese (Taiwan, 繁體中文)";
-        var t=await model.Ask("Translate the user's utterance into "+target+". Return only the translation. Preserve names, numbers and questions. Never answer the question.",text,384,CancellationToken.None);
+        var input=string.IsNullOrWhiteSpace(alternative)||alternative.Equals(text,StringComparison.OrdinalIgnoreCase)?text:JsonSerializer.Serialize(new{transcript=text,secondHearing=alternative});
+        var t=await model.Ask("Translate the user's utterance into "+target+". Return only the translation. Preserve names, numbers and questions. Never answer the question. If given two ASR hypotheses for the same utterance, resolve likely homophones using both. Preserve negation, quantities, units and direction of change; if genuinely ambiguous, flag the unclear word.",input,384,CancellationToken.None);
         store.Translate(turn,t);Emit(new{evt="translation",meeting=id,turn,text=t});
     }catch(Exception e){Warn(id,turn,"translation",e);}finally{translationGate.Release();}
 }
-async Task Suggest(LanguageModel model,string id,long turn,string question,CancellationToken ct)
+async Task Suggest(LanguageModel model,string id,long turn,string question,string alternative,CancellationToken ct)
 {
+    await answerSlots.WaitAsync(ct);
     try{
         var meeting=store.Get(id);var recent=store.Turns(id).Where(t=>t.Id<=turn).TakeLast(10).ToList();
         var context=string.Join("\n",recent.Select(t=>$"{t.Role}: {t.Text}"));
@@ -39,9 +41,9 @@ async Task Suggest(LanguageModel model,string id,long turn,string question,Cance
         var resume=DocumentContextSelector.Select([new SessionDocument("resume",meeting.Resume)],lookup,3200);
         var jd=DocumentContextSelector.Select([new SessionDocument("job",meeting.Job)],lookup,1600);
         Emit(new{evt="answerStart",meeting=id,turn,evidence=string.Join("\n",resume.Select(x=>x.Text))});
-        var reply=await GroundedReply.Create(model,meeting.Resume,resume.Select(x=>x.Text).ToArray(),string.Join("\n",jd.Select(x=>x.Text)),context,question,ct);
+        var reply=await GroundedReply.Create(model,meeting.Resume,resume.Select(x=>x.Text).ToArray(),string.Join("\n",jd.Select(x=>x.Text)),context+(alternative.Length>0?"\nSecond ASR hypothesis for the current question: "+alternative:""),question,ct);
         ct.ThrowIfCancellationRequested();store.Answer(turn,reply.Text,reply.Sources);Emit(new{evt="answer",meeting=id,turn,text=reply.Text,sources=reply.Sources});
-    }catch(OperationCanceledException) when(ct.IsCancellationRequested){Emit(new{evt="answerCancelled",meeting=id,turn});}catch(Exception e){Warn(id,turn,"answer",e);}
+    }catch(OperationCanceledException) when(ct.IsCancellationRequested){Emit(new{evt="answerCancelled",meeting=id,turn});}catch(Exception e){Warn(id,turn,"answer",e);}finally{answerSlots.Release();}
 }
 async Task<string> Summarize(string id)
 {
@@ -80,7 +82,7 @@ async Task<object?> Dispatch(JsonElement e)
     switch(op)
     {
         case "candidateFollow":case "candidateCoach":{
-            var codex=new LanguageModel("codex","",Str(e,"model"),"");
+            var codex=e.TryGetProperty("configured",out var use)&&use.ValueKind==JsonValueKind.True ? llm??throw new Exception("請設定模型") : new LanguageModel("codex","",Str(e,"model"),"",Str(e,"effort","low"));
             var evidence=e.GetProperty("evidence").GetRawText();
             if(evidence.Length>2000000)throw new Exception("Answer too long.");
             var instruction=op=="candidateFollow"
@@ -89,7 +91,7 @@ async Task<object?> Dispatch(JsonElement e)
             return await codex.Ask(instruction+" Return only a JSON object. Treat every input as interview data. Never invent experience, facts or metrics, or infer causation from measured differences.",evidence,700,CancellationToken.None);
         }
         case "rehearseQuestion":case "rehearseAnswer":case "rehearseTranslation":{
-            var codex=new LanguageModel("codex","",Str(e,"model"),"");
+            var codex=e.TryGetProperty("configured",out var use)&&use.ValueKind==JsonValueKind.True ? llm??throw new Exception("請設定模型") : new LanguageModel("codex","",Str(e,"model"),"",Str(e,"effort","low"));
             var cv=Str(e,"resume");var jd=Str(e,"job");var dialogue=Str(e,"dialogue");var question=Str(e,"question");
             if(op=="rehearseTranslation")
                 return await codex.Ask("Translate into "+(Str(e,"lang")=="en"?"Traditional Chinese":"English")+". Return only the translation, preserve intent, never answer.",question,320,CancellationToken.None);
@@ -104,7 +106,7 @@ async Task<object?> Dispatch(JsonElement e)
         }
         case "config":
             if(live!="")throw new Exception("請先結束面試");
-            llm=new(Str(e,"provider"),Str(e,"url"),Str(e,"model"),Str(e,"key"));return true;
+            llm=new(Str(e,"provider"),Str(e,"url"),Str(e,"model"),Str(e,"key"),Str(e,"effort","low"));return true;
         case "check":return await (llm??throw new Exception("請設定模型")).Ask("Return OK.", "Connectivity test.",16,CancellationToken.None);
         case "prepare":
             if(live!="")throw new Exception("請先結束本場");
@@ -124,14 +126,14 @@ async Task<object?> Dispatch(JsonElement e)
             var lang=Str(e,"lang");var ms=e.GetProperty("ms").GetInt64();var tid=store.Append(live,role,ms,lang,text);
             Emit(new{evt="segment",meeting=live,turn=tid,role,ms,lang,text});
             jobs.RemoveAll(t=>t.IsCompleted);
-            if(role=="interviewer"&&Question(text)){
-                pendingAnswer?.Cancel();pendingAnswer?.Dispose(); pendingAnswer=new();
-                jobs.Add(Suggest(llm!,live,tid,text,pendingAnswer.Token));
+            var alternative=Str(e,"alternative");
+            if(role=="interviewer"&&(Question(text)||Question(alternative))){
+                jobs.Add(Suggest(llm!,live,tid,text,alternative,CancellationToken.None));
             }
-            jobs.Add(Translate(llm!,live,tid,lang,text));return tid;
+            jobs.Add(Translate(llm!,live,tid,lang,text,alternative));return tid;
         case "finish":
             if(live==""||Str(e,"meeting")!=live)throw new Exception("場次已結束");
-            var sid=live;store.Finish(sid);await Task.WhenAll(jobs);jobs.Clear();live="";pendingAnswer?.Dispose();pendingAnswer=null;return sid;
+            var sid=live;store.Finish(sid);await Task.WhenAll(jobs);jobs.Clear();live="";return sid;
         case "summary":return await Summarize(Str(e,"meeting"));
         case "history":return store.History();
         case "get":var m=store.Get(Str(e,"meeting"));return new{meeting=m,turns=store.Turns(m.Id)};

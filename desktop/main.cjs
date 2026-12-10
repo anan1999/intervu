@@ -35,13 +35,23 @@ function request(op,args={}){
 }
 const cfgFile=()=>path.join(app.getPath("userData"),"provider.json");
 function config(){
-  if(!fs.existsSync(cfgFile()))return {provider:"local",url:"http://127.0.0.1:11434/v1",model:"qwen2.5:3b",sealed:""};
+  if(!fs.existsSync(cfgFile()))return {provider:"codex",url:"http://127.0.0.1:11434/v1",model:"",effort:"low",sealed:""};
   return JSON.parse(fs.readFileSync(cfgFile(),"utf8"));
 }
-function publicConfig(){const {sealed,...v}=config();return {...v,hasKey:!!sealed};}
+function publicConfig(){
+  const {sealed,...v}=config();
+  let catalog=[];
+  try{
+    const base=process.env.CODEX_HOME||path.join(app.getPath("home"),".codex");
+    const data=JSON.parse(fs.readFileSync(path.join(base,"models_cache.json"),"utf8"));
+    catalog=data.models.filter(m=>m.visibility==="list"&&typeof m.slug==="string").map(m=>({id:m.slug,levels:(m.supported_reasoning_levels||[]).map(x=>x.effort)}));
+  }catch{/* Manual IDs also work without a cached catalog. */}
+  return {effort:"low",...v,hasKey:!!sealed,catalog};
+}
+const practiceRequest=(op,args)=>request(op,{...args,configured:true});
 async function applyConfig(v){
   const key=v.provider==="openai"&&v.sealed?safeStorage.decryptString(Buffer.from(v.sealed,"base64")):"";
-  return request("config",{provider:v.provider,url:v.url,model:v.model,key});
+  return request("config",{provider:v.provider,url:v.url,model:v.model,effort:v.effort??"low",key});
 }
 function audio(args,lineHandler){
   const child=spawn(python,["-u","-B",worker,...args],{windowsHide:true,stdio:["pipe","pipe","pipe"],env:{...process.env,HF_HUB_OFFLINE:"1",PYTHONUTF8:"1"}});
@@ -83,14 +93,15 @@ async function dispatch(op,p){
       practicing=true;
       try{
         const cfg=config();
-        return await require("./self-practice.cjs").handle(op,p,{root:practiceDir(),request,model:cfg.provider==="codex"?cfg.model:"",audio,modelPath});
+        if(op==="selfBegin"||op==="selfConfirm")await applyConfig(cfg);
+        return await require("./self-practice.cjs").handle(op,p,{root:practiceDir(),request:practiceRequest,model:cfg.model,audio,modelPath});
       }finally{practicing=false;}
     }
     case "config":return publicConfig();
     case "saveConfig":{
-      if(active||starting)throw Error("請先結束本場");
+      if(active||starting||practicing)throw Error("請先結束本場");
       const prior=config();const sealed=p.key?safeStorage.encryptString(p.key).toString("base64"):(p.forget?"":prior.sealed);
-      const v={provider:p.provider,url:p.url,model:p.model,sealed};
+      const v={provider:p.provider,url:p.url,model:p.model,effort:p.effort??"low",sealed};
       await applyConfig(v);
       const file=cfgFile();fs.writeFileSync(file+".tmp",JSON.stringify(v));fs.renameSync(file+".tmp",file);
       return publicConfig();
@@ -133,7 +144,8 @@ async function dispatch(op,p){
       practicing=true;
       try{
         const cfg=config();
-        return await rehearsal.run({root:practiceDir(),resume:p.resume,job:p.job,title:p.title,model:cfg.provider==="codex"?cfg.model:"",request,audio,modelPath,progress:message=>send({evt:"practiceProgress",message})});
+        await applyConfig(cfg);
+        return await rehearsal.run({root:practiceDir(),resume:p.resume,job:p.job,title:p.title,model:cfg.model,request:practiceRequest,audio,modelPath,progress:message=>send({evt:"practiceProgress",message})});
       }finally{practicing=false;}
     }
     case "history":return [...await rehearsal.history(practiceDir()),...await request("history")];

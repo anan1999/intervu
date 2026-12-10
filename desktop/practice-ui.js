@@ -3,8 +3,8 @@ let selfSession=null, recorder=null, recordTimer;
 const bi=(zh,en)=>deskLocale()==="en"?en:zh;
 const answerKey=d=>"desk-answer-"+d.uuid+"-"+d.round;
 function practiceEntry(){
- return pane(bi("我先答，Codex 再追問","Answer first, then follow up"),
- '<p>'+bi("依履歷和職缺出題。打字或錄音後，可先修改，再把定稿送給 Codex。錄音只存於這台電腦。","Practise with questions based on your résumé and role. Type or record, edit your answer, then send the confirmed text to Codex. Audio stays on this computer.")+'</p>'+
+ return pane(bi("我先答，AI 再追問","Answer first, then follow up"),
+ '<p>'+bi("依履歷和職缺出題。打字或錄音後，可先修改，再把定稿送給選定的模型。錄音只存於這台電腦。","Practise with questions based on your résumé and role. Type or record, edit your answer, then send the confirmed text to your selected provider. Audio stays on this computer.")+'</p>'+
  btn("self-begin",selfSession?bi("繼續上次練習","Resume practice"):bi("開始自己作答","Start answering"),true));
 }
 function selfPage(){
@@ -18,7 +18,7 @@ function selfPage(){
  '<div class="flex"><label>'+bi("錄音語言","Recording language")+' <select id="record-lang">'+[["auto",bi("自動辨識","Auto-detect")],["en","English"],["zh","中文"]].map(([k,v])=>'<option value="'+k+'" '+(state.recordLang===k?'selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
  btn("self-record",recorder?bi("停止並辨識","Stop and transcribe"):d.recording?bi("重新錄音","Record again"):bi("錄音回答","Record answer"))+'</div>'+
  (d.recording?'<details><summary>'+bi("查看錄音辨識原文","View original transcript")+'</summary><p>'+esc(d.recording.raw)+'</p></details>':'')+
- '<div class="tools">'+btn("self-confirm",d.round===1?bi("確認回答，請 Codex 追問","Confirm and get follow-up"):bi("確認回答並看回放","Confirm and view replay"),true)+btn("self-discard",bi("捨棄本次練習","Discard this practice"))+'</div>');
+ '<div class="tools">'+btn("self-confirm",d.round===1?bi("確認回答，請 AI 追問","Confirm and get follow-up"):bi("確認回答並看回放","Confirm and view replay"),true)+btn("self-discard",bi("捨棄本次練習","Discard this practice"))+'</div>');
 }
 function coachPanel(r){
  const c=r.meeting.coach,english=deskLocale()==="en";
@@ -70,7 +70,7 @@ async function selfAction(a){
  }
  const key=answerKey(selfSession),text=$("personal-answer").value.trim();
  if(!text)throw Error(bi("請先輸入或錄下回答。","Type or record an answer first."));
- status(bi("Codex 正在閱讀你的定稿…","Codex is reading your confirmed answer…"));
+ status(bi("模型正在閱讀你的定稿…","The model is reading your confirmed answer…"));
  const next=await call("selfConfirm",{...selfToken(),text});
  localStorage.removeItem(key);
  if(next.id){

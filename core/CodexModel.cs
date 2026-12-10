@@ -33,7 +33,7 @@ internal static class CodexModel
         throw new InvalidOperationException("找不到 Codex CLI。請安裝官方 Windows CLI，執行 codex login，然後重新開啟 Desk。也可用 INTERVU_CODEX_EXE 指定 codex.exe 的完整路徑。");
     }
 
-    internal static async Task<string> Ask(string instruction,string input,string model,CancellationToken ct)
+    internal static async Task<string> Ask(string instruction,string input,string model,string effort,CancellationToken ct)
     {
         var exe=Binary.Value;
         var scratch=Directory.CreateTempSubdirectory("intervu-text-");
@@ -47,9 +47,10 @@ internal static class CodexModel
             };
             foreach(var key in new[]{"OPENAI_API_KEY","CODEX_API_KEY","CODEX_ACCESS_TOKEN","OPENAI_BASE_URL"})psi.Environment.Remove(key);
             foreach(var arg in new[]{"-a","never","exec","--ephemeral","--ignore-user-config","--skip-git-repo-check","--sandbox","read-only",
-                "-c","forced_login_method=\"chatgpt\"","-c","web_search=\"disabled\"","-c","model_reasoning_effort=\"low\"",
+                "-c","forced_login_method=\"chatgpt\"","-c","web_search=\"disabled\"",
                 "--disable","shell_tool","--disable","apps","--disable","plugins","--disable","multi_agent","--color","never"})
                 psi.ArgumentList.Add(arg);
+            if(effort.Length>0){psi.ArgumentList.Add("-c");psi.ArgumentList.Add($"model_reasoning_effort=\"{effort}\"");}
             if(!string.IsNullOrWhiteSpace(model)){psi.ArgumentList.Add("--model");psi.ArgumentList.Add(model);}
             psi.ArgumentList.Add("Only process the supplied text. Do not use tools or access files. "+instruction);
             using var proc=Process.Start(psi)??throw new IOException("無法啟動 Codex CLI");
