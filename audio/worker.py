@@ -32,6 +32,12 @@ def document(path):
     if suffix == ".pdf":
         from pypdf import PdfReader
         text = "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+    elif suffix == ".html":
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("desk_web_document", Path(__file__).with_name("web_document.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        text = module.extract_html(path.read_bytes())
     elif suffix == ".docx":
         with zipfile.ZipFile(path) as z:
             if z.getinfo("word/document.xml").file_size > 20_000_000:

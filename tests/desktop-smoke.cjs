@@ -28,7 +28,8 @@ async function poll(fn,limit=60000){
      const {messages}=JSON.parse(Buffer.concat(chunks));
      const prompt=messages[0].content;
      let text=question;
-     if(prompt.includes('three short interview questions'))text=JSON.stringify([{id:0,question}]);
+     if(prompt.includes('You are an interview coach')){const d=JSON.parse(messages[1].content),t=d.turns.find(t=>t.role==='candidate');text=JSON.stringify({criteria:['relevance','specificity','reasoning','clarity'].map(key=>({key,score:15,turnId:t.id,quote:t.text,reasonEn:'Partial evidence.',reasonZh:'證據部分完整。',improveEn:'Explain the check.',improveZh:'說明檢查方式。'}))});}
+     else if(prompt.includes('three short interview questions'))text=JSON.stringify([{id:0,question}]);
      else if(prompt.includes('Translate'))text='你做了什麼原型？';
      else if(prompt.includes('confirmed answer')){
        const d=JSON.parse(messages[1].content);
@@ -122,7 +123,7 @@ async function poll(fn,limit=60000){
    const receipt=await ev("(async()=>{const h=await window.desk.invoke('history');return window.desk.invoke('get',{id:h[0].id})})()");
    const c=receipt.meeting.coach;
    if(receipt.turns.length!==4||receipt.turns[1].text!==first||receipt.turns[1].raw!==raw||receipt.turns[3].text!==second||receipt.turns[3].clip||!receipt.turns[1].clip||![first,...second.match(/[^.]+\./g).map(s=>s.trim())].includes(c.quote)||!receipt.turns.find(t=>t.id===c.turnId&&t.role==='candidate')?.text.includes(c.quote))throw Error('Replay evidence mismatch');
-   await click('[data-jump]');if(!await ev("document.activeElement.id==='turn-"+c.turnId+"' && document.activeElement.querySelector('mark')?.textContent===document.querySelector('.coach-quote').textContent"))throw Error('Coaching jump');
+   await click('.coach-quote ~ button[data-jump]');if(!await ev("document.activeElement.id==='turn-"+c.turnId+"' && document.activeElement.querySelector('mark')?.textContent===document.querySelector('.coach-quote').textContent"))throw Error('Coaching jump');
    await set('locale','zh','change');if(!await ev("document.querySelector('#view').textContent.includes('最值得重練的一句')"))throw Error('Traditional Chinese replay');
    if(errors.length)throw Error(errors.join(', '));
    fs.writeFileSync(out,JSON.stringify(receipt,null,2));

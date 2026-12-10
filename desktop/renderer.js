@@ -23,10 +23,16 @@ const roles=[
 function jobPicker(){
  return ("<label>"+T("職缺")+"<select id=\"role\"><option value=\"\">"+T("自訂或匯入職缺")+"</option>")+roles.map(([name],i)=>'<option value="'+i+'" '+(state.role===String(i)?"selected":"")+'>'+T(name)+(T("（模擬）")+"</option>")).join("")+'</select></label>';
 }
+function urlImportPanel(id){
+ const preview=state.urlPreview?.target===id?state.urlPreview:null;
+ return '<label for="url-'+id+'">'+bi('LinkedIn 或其他公開網址','LinkedIn or other public URL')+'</label><input type="url" id="url-'+id+'" placeholder="https://" value="'+esc(state['url-'+id]||'')+'">'+btn('url-fetch-'+id,bi('解析網址','Parse URL'))+
+ '<p class="muted">'+bi('可解析公開網頁與 PDF。需登入的頁面請改貼文字或匯入 PDF。','Public pages and PDFs are supported. For sign-in pages, paste text or import a PDF.')+'</p>'+
+ (preview?'<div class="url-preview"><p>'+bi('來源：','Source: ')+esc(preview.url)+'</p><label for="url-preview-text">'+bi('核對解析內容（可修改）','Review extracted text (editable)')+'</label><textarea id="url-preview-text" maxlength="100000">'+esc(preview.text)+'</textarea><div class="tools">'+btn('url-replace-'+id,bi('用此內容取代','Replace with this text'))+btn('url-append-'+id,bi('附加至現有內容','Append to existing text'))+btn('url-cancel',bi('取消匯入','Cancel import'))+'</div></div>':'');
+}
 function prep(){
   return head(T("面談準備"),T("匯入履歷與職缺，確認文字後開始。"))+
     pane(T("面談名稱"),("<input id=\"title\" placeholder=\""+T("職缺或公司名稱")+"\" value=\"")+esc(state.title)+'">')+
-    '<div class="prepgrid">'+["resume","job"].map((id,i)=>pane(i?T("目標職缺"):T("我的履歷"),(i?jobPicker():"")+btn("import-"+id,T("匯入 PDF、DOCX 或文字"))+'<textarea id="'+id+'" maxlength="100000" aria-label="'+(i?T("職缺說明"):T("履歷"))+'">'+esc(state[id])+'</textarea>')).join("")+'</div>'+
+    '<div class="prepgrid">'+["resume","job"].map((id,i)=>pane(i?T("目標職缺"):T("我的履歷"),(i?jobPicker():"")+btn("import-"+id,T("匯入 PDF、DOCX 或文字"))+urlImportPanel(id)+'<textarea id="'+id+'" maxlength="100000" aria-label="'+(i?T("職缺說明"):T("履歷"))+'">'+esc(state[id])+'</textarea>')).join("")+'</div>'+
     practiceEntry()+quickCardEditor()+pane(T("音檔演練"),("<p>"+bi("使用選定的文字模型產生提問、追問與回答。錄音和引用保存在此機。","Use your selected text provider for questions, follow-ups and answers. Recordings and citations stay on this computer.")+"</p>")+btn("rehearse",bi("一鍵 AI 演練","Run AI walkthrough"),true))+
     '<div class="tools">'+btn("preview",T("免模型示範"))+btn("profile",T("載入範例資料"))+btn("prepare",T("產生練習題"))+btn("fixture",T("用示例音檔測模型"))+btn("begin",T("開始雙音源面談"))+'</div>'+practiceSuggestions();
 }
@@ -223,7 +229,7 @@ async function start(demo){
  if(state.realtimeCue?.meeting!==state.active){state.realtimeCue=null;state.readingCue=null;}
  await page("live");
 }
-document.addEventListener("input",e=>{if(["resume","job","title","mic","loop","them","me"].includes(e.target.id))state[e.target.id]=e.target.value;if(e.target.id==="job"){state.role="";$("role").value="";state.customJob=state.job;}});
+document.addEventListener("input",e=>{if(["url-resume","url-job"].includes(e.target.id))state[e.target.id]=e.target.value;if(e.target.id==="url-preview-text"&&state.urlPreview)state.urlPreview.text=e.target.value;if(["resume","job","title","mic","loop","them","me"].includes(e.target.id))state[e.target.id]=e.target.value;if(e.target.id==="job"){state.role="";$("role").value="";state.customJob=state.job;}});
 document.addEventListener("change",e=>{
  if(e.target.id==="cue-size"&&cueSizes.includes(e.target.value)){
    localStorage.setItem("desk-cue-size",e.target.value);document.body.dataset.cueSize=e.target.value;return;
@@ -271,6 +277,21 @@ document.addEventListener("click",async e=>{
    const c=state.practice.cards[Number(a.slice("practice-card-".length))];addQuickCard(c.question,c.quote);
    status(bi("短答已儲存","Opening line saved"));
   }
+ else if(a.startsWith("url-fetch-")){
+   const target=a.slice(10),url=$('url-'+target).value.trim();state['url-'+target]=url;
+   status(bi('正在解析公開網頁…','Reading public page…'));
+   const parsed=await call('urlDocument',{url});state.urlPreview={...parsed,target};
+   status(bi('請核對解析內容，再選擇取代或附加','Review the text, then replace or append'));
+ }
+ else if(a==='url-cancel'){state.urlPreview=null;}
+ else if(a.startsWith('url-replace-')||a.startsWith('url-append-')){
+   const target=state.urlPreview?.target;if(!target)throw Error('No import preview.');
+   const text=$('url-preview-text').value.trim();
+   const value=a.startsWith('url-append-')?[state[target],text].filter(Boolean).join('\n\n'):text;
+   if(!text||value.length>100000)throw Error(bi('請提供 1–100000 字元的內容','Use 1–100000 characters'));
+   state[target]=value;if(target==='job'){state.role='';state.customJob=value;}
+   state.urlPreview=null;status(bi('網址內容已匯入，可繼續修改','Imported text is ready to edit'));
+ }
  else if(a.startsWith("import-")){const v=await call("document",{locale:deskLocale()});if(v){state[a.slice(7)]=v;if(a==="import-job"){state.role="";state.customJob=v;}}}
  else if(a==="save"||a==="rt-save"||a==="check"){await settings();if(a==="check")await call("check");note(a==="check"?T("模型連線成功"):T("模型設定已保存"));}
  else if(a==="devices"){state.devices=await call("devices");note(T("已列出 ")+state.devices.length+T(" 個音源"));}

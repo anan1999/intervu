@@ -3,11 +3,11 @@ let selfSession=null, recorder=null, recordTimer;
 const bi=(zh,en)=>deskLocale()==="en"?en:zh;
 const answerKey=d=>"desk-answer-"+d.uuid+"-"+d.round;
 function practiceEntry(){
- return pane(bi("我先答，AI 再追問","Answer first, then follow up"),
- '<p>'+bi("依履歷和職缺出題。打字或錄音後，可先修改，再把定稿送給選定的模型。錄音只存於這台電腦。","Practise with questions based on your résumé and role. Type or record, edit your answer, then send the confirmed text to your selected provider. Audio stays on this computer.")+'</p>'+
+ return pane(bi("AI 模擬面試與評分","AI mock interview and scoring"),
+ '<p>'+bi("依履歷和職缺出題。打字或錄音後，可先修改，再把定稿送給選定的模型。錄音只存於這台電腦。完成後會依切題度、具體程度、思考判斷與表達清晰度評分，各 25 分，並引用你的回答提出改善建議。","Practise with questions based on your résumé and role. Type or record, edit your answer, then send the confirmed text to your selected provider. Audio stays on this computer. Finish to receive a score for relevance, specificity, reasoning and clarity (25 points each), with evidence and improvements.")+'</p>'+
  '<p><label for="self-rounds">'+bi("題數","Number of questions")+'</label> <select id="self-rounds"'+(selfSession?' disabled':'')+'>'+
  [2,4,8,12,20].map(n=>'<option value="'+n+'" '+(n===(selfSession?selfSession.targetRounds||2:state.selfRounds||8)?'selected':'')+'>'+n+'</option>').join("")+'</select></p>'+
- btn("self-begin",selfSession?bi("繼續上次練習","Resume practice"):bi("開始自己作答","Start answering"),true));
+ btn("self-begin",selfSession?bi("繼續上次練習","Resume practice"):bi("開始 AI 面試","Start AI interview"),true));
 }
 function selfPage(){
  const d=selfSession,q=d.turns.at(-1),total=d.targetRounds||2,final=d.round>=total;
@@ -20,12 +20,19 @@ function selfPage(){
  '<div class="flex"><label>'+bi("錄音語言","Recording language")+' <select id="record-lang">'+[["auto",bi("自動辨識","Auto-detect")],["en","English"],["zh","中文"]].map(([k,v])=>'<option value="'+k+'" '+(state.recordLang===k?'selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
  btn("self-record",recorder?bi("停止並辨識","Stop and transcribe"):d.recording?bi("重新錄音","Record again"):bi("錄音回答","Record answer"))+'</div>'+
  (d.recording?'<details><summary>'+bi("查看錄音辨識原文","View original transcript")+'</summary><p>'+esc(d.recording.raw)+'</p></details>':'')+
- '<div class="tools">'+btn("self-confirm",!final?bi("確認回答，請 AI 追問","Confirm and get follow-up"):bi("確認回答並看回放","Confirm and view replay"),true)+btn("self-discard",bi("捨棄本次練習","Discard this practice"))+'</div>');
+ '<div class="tools">'+btn("self-confirm",!final?bi("確認回答，請 AI 追問","Confirm and get follow-up"):bi("完成面試並取得評分","Finish and get score"),true)+btn("self-discard",bi("捨棄本次練習","Discard this practice"))+'</div>');
 }
 function coachPanel(r){
  const c=r.meeting.coach,english=deskLocale()==="en";
- return pane(bi("最值得重練的一句","One sentence to practise again"),
+ return scorePanel(r.meeting.score)+pane(bi("最值得重練的一句","One sentence to practise again"),
  '<blockquote class="coach-quote">'+esc(c.quote)+'</blockquote><p>'+esc(english?c.reasonEn:c.reasonZh)+'</p><h3>'+bi("再試一次","Try again")+'</h3><p>'+esc(english?c.drillEn:c.drillZh)+'</p><button data-jump="'+c.turnId+'">'+bi("回到這句原話","Go to my answer")+'</button>');
+}
+function scorePanel(score){
+ if(!score)return '';
+ const english=deskLocale()==='en',labels={relevance:bi('切題度','Relevance'),specificity:bi('具體程度','Specificity'),reasoning:bi('思考判斷','Reasoning'),clarity:bi('表達清晰度','Clarity')};
+ return pane(bi('面試練習評分','Interview practice score')+' · '+score.total+' / 100',
+ '<p class="muted">'+bi('根據本次確認的回答評估，供練習參考，不代表錄取機率。','Based on your confirmed answers for practice; not a hiring prediction.')+'</p>'+
+ score.criteria.map(c=>'<article class="score-item"><h3>'+labels[c.key]+' · '+c.score+' / 25</h3><p>'+esc(english?c.reasonEn:c.reasonZh)+'</p><blockquote>'+esc(c.quote)+'</blockquote><p><strong>'+bi('下次改善：','Next improvement: ')+'</strong>'+esc(english?c.improveEn:c.improveZh)+'</p><button data-jump="'+c.turnId+'">'+bi('查看這題回答','View this answer')+'</button></article>').join(''));
 }
 async function recordAnswer(){
  if(recorder){recorder.stop();return;}

@@ -168,6 +168,16 @@ async function dispatch(op,p){
       fs.writeFileSync(path.join(app.getPath("userData"),"audio-check.json"),JSON.stringify(receipt));
       return receipt;
     }
+    case "urlDocument":{
+      const downloaded=await require("./url-import.cjs").download(p.url);
+      const folder=fs.mkdtempSync(path.join(app.getPath("temp"),"intervu-import-"));
+      try{
+        const suffix=downloaded.type==="application/pdf"?".pdf":downloaded.type==="text/plain"?".txt":".html";
+        const file=path.join(folder,"document"+suffix);fs.writeFileSync(file,downloaded.body);
+        const text=(await onceAudio(["document","--path",file],"document")).text;
+        return {text,url:downloaded.url};
+      }finally{fs.rmSync(folder,{recursive:true,force:true});}
+    }
     case "document":{
       const {filePaths,canceled}=await dialog.showOpenDialog(win,{properties:["openFile"],filters:[{name:p.locale==="en"?"Résumé or job description":"履歷或職缺",extensions:["pdf","docx","txt","md"]}]});
       return canceled?null:(await onceAudio(["document","--path",filePaths[0]],"document")).text;
@@ -203,7 +213,7 @@ async function dispatch(op,p){
       if(out.canceled)return false;
       const stamp=n=>new Date(n).toISOString().slice(11,19);
       const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="candidate"?(meeting.kind==="practice"?(en?"Simulated candidate":"模擬應試者"):(en?"Me":"我")):(en?"Interviewer":"面試官"))+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(meeting.kind==="practice"&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
-      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+(en?"\n\n## Transcript\n\n":"\n\n## 逐字稿\n\n")+text+(en?"\n\n## Summary\n\n":"\n\n## 摘要\n\n")+(en&&meeting.coach?[meeting.coach.quote,meeting.coach.reasonEn,meeting.coach.drillEn].join("\n"):meeting.summary),"utf8");return true;
+      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+(en?"\n\n## Transcript\n\n":"\n\n## 逐字稿\n\n")+text+(en?"\n\n## Summary\n\n":"\n\n## 摘要\n\n")+(en&&meeting.coach?[meeting.coach.quote,meeting.coach.reasonEn,meeting.coach.drillEn].join("\n"):meeting.summary)+require("./self-practice.cjs").scoreMarkdown(meeting.score,en),"utf8");return true;
     }
     default:throw Error("未知操作");
   }

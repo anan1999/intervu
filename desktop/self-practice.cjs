@@ -16,6 +16,24 @@ function sentences(turns){
   return rows;
 }
 function rounds(v){return [2,4,8,12,20].includes(v)?v:2;}
+const criteria=["relevance","specificity","reasoning","clarity"];
+function scoreMarkdown(score,en=false){
+ if(!score)return "";
+ const labels=en?["Relevance","Specificity","Reasoning","Clarity"]:["切題度","具體程度","思考判斷","表達清晰度"];
+ return "\n\n## "+(en?"Practice score":"練習評分")+" · "+score.total+" / 100\n\n"+(en?"Practice feedback, not a hiring prediction.":"供練習參考，不代表錄取機率。")+score.criteria.map(c=>"\n\n### "+labels[criteria.indexOf(c.key)]+" · "+c.score+" / 25\n\n"+(en?c.reasonEn:c.reasonZh)+"\n\n> "+c.quote.replace(/\n/g,"\n> ")+"\n\n"+(en?c.improveEn:c.improveZh)).join("");
+}
+function scorecard(reply,turns){
+  let v;try{v=JSON.parse(reply.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));}catch{throw Error("評分格式不完整，請重試 / Invalid scorecard; retry.");}
+  if(!v||!Array.isArray(v.criteria)||v.criteria.length!==4)throw Error("Invalid scorecard.");
+  const items=criteria.map(key=>{
+    const matches=v.criteria.filter(c=>c.key===key),c=matches[0];
+    if(matches.length!==1||!Number.isInteger(c.score)||c.score<0||c.score>25||!["reasonEn","reasonZh","improveEn","improveZh","quote"].every(k=>typeof c[k]==="string"&&c[k].trim()&&c[k].length<=1600))throw Error("Invalid scorecard criterion.");
+    const turn=turns.find(t=>t.id===c.turnId&&t.role==="candidate");
+    if(!turn||!turn.text.includes(c.quote))throw Error("評分引用與你的回答不符，請重試 / Score evidence does not match your answer.");
+    return {key,score:c.score,turnId:c.turnId,quote:c.quote,reasonEn:c.reasonEn,reasonZh:c.reasonZh,improveEn:c.improveEn,improveZh:c.improveZh};
+  });
+  return {total:items.reduce((s,c)=>s+c.score,0),criteria:items};
+}
 function selection(reply,rows,fields){
   let v;
   try{v=JSON.parse(reply.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));}catch{throw Error("Invalid coaching response. Please retry.");}
@@ -38,7 +56,7 @@ async function handle(op,p,{root,request,model,audio,modelPath}){
     if([p.resume,p.job].some(s=>typeof s!=="string"||!s.trim()||s.length>100000))throw Error("請先匯入履歷並選擇職缺。");
     const text=await request("rehearseQuestion",{resume:p.resume,job:p.job,model});
     const translation=await request("rehearseTranslation",{model,lang:"en",question:text});
-    d={uuid:randomUUID(),title:p.title||"Interview",at:new Date().toISOString(),round:1,targetRounds:rounds(p.targetRounds),turns:[{id:1,ms:0,role:"interviewer",text,translation}]};
+    d={uuid:randomUUID(),title:p.title||"Interview",resume:p.resume,job:p.job,at:new Date().toISOString(),round:1,targetRounds:rounds(p.targetRounds),turns:[{id:1,ms:0,role:"interviewer",text,translation}]};
     await save(d);return d;
   }
   if(!d||p.uuid!==d.uuid||p.round!==d.round)throw Error("This practice round has changed. Reopen it.");
@@ -71,19 +89,20 @@ async function handle(op,p,{root,request,model,audio,modelPath}){
   const turns=[...d.turns,turn],final=d.round>=rounds(d.targetRounds);
   const rows=final?sentences(turns):sentences([turn]);
   const questions=turns.filter(t=>t.role==="interviewer").map(t=>({answerTurnId:t.id+1,question:t.text}));
-  const response=await request(final?"candidateCoach":"candidateFollow",{model,evidence:{questions,sentences:rows}});
+  const response=await request(final?"candidateCoach":"candidateFollow",{model,evidence:{resume:d.resume||"",job:d.job||"",questions,sentences:rows,dialogue:turns.map(({id,role,text})=>({id,role,text}))}});
   if(!final){
     const pick=selection(response,rows,["en","zh"]);
     turns.push({id:turn.id+1,role:"interviewer",ms:Math.max(ms+1,Date.now()-Date.parse(d.at)),text:pick.en,translation:pick.zh,anchor:pick.quote});
     d={...d,round:d.round+1,turns,recording:null};await save(d);return d;
   }
   const coach=selection(response,rows,["reasonEn","reasonZh","drillEn","drillZh"]);
+  const score=scorecard(await request("candidateScore",{model,evidence:{resume:d.resume||"",job:d.job||"",turns:turns.map(({id,role,text})=>({id,role,text}))}}),turns);
   const index={id:"practice:"+d.uuid,kind:"self",title:d.title,status:"saved",at:d.at};
-  const meeting={...index,coach,summary:coach.quote+"\n"+coach.reasonZh+"\n"+coach.drillZh};
+  const meeting={...index,coach,score,summary:coach.quote+"\n"+coach.reasonZh+"\n"+coach.drillZh};
   await fs.writeFile(path.join(folder,"index.json"),JSON.stringify(index));
   await fs.writeFile(path.join(folder,"replay.json"),JSON.stringify({meeting,turns}));
   await fs.rename(folder,path.join(root,d.uuid));
   await fs.unlink(path.join(root,d.uuid,"draft.json")).catch(()=>{});
   return {id:index.id};
 }
-module.exports={handle,sentences,selection};
+module.exports={handle,sentences,selection,scorecard,scoreMarkdown};

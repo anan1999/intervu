@@ -1,8 +1,9 @@
 const assert=require("node:assert/strict");
 const test=require("node:test");
 const fs=require("node:fs/promises"),os=require("node:os"),path=require("node:path");
-const {handle,sentences,selection}=require("../desktop/self-practice.cjs");
+const {handle,sentences,selection,scorecard,scoreMarkdown}=require("../desktop/self-practice.cjs");
 const {read,history}=require("../desktop/rehearsal.cjs");
+const grading=turn=>JSON.stringify({criteria:["relevance","specificity","reasoning","clarity"].map(key=>({key,score:15,turnId:turn.id,quote:turn.text,reasonEn:"Partial evidence.",reasonZh:"證據部分完整。",improveEn:"Explain the check.",improveZh:"說明檢查方式。"}))});
 
 test("Follow-up uses the corrected words; stale rounds and invalid coaching leave the draft intact",async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-practice-test-"));
@@ -13,6 +14,7 @@ test("Follow-up uses the corrected words; stale rounds and invalid coaching leav
     if(op==="rehearseQuestion")return "How did you check the import?";
     if(op==="rehearseTranslation")return "你如何檢查匯入資料？";
     if(op==="candidateFollow")return JSON.stringify({id:2,en:"How did you check duplicates?",zh:"你如何核對重複項？"});
+    if(op==="candidateScore")return grading(data.evidence.turns.find(t=>t.role==="candidate"));
     return JSON.stringify({id:badCoach?99:3,reasonEn:"Specify the comparison.",reasonZh:"說明比對方式。",drillEn:"Name the two inputs.",drillZh:"指出兩個輸入。"});
   }
   const audio=(_args,emit)=>{emit({type:"segment",text:"incorrect ASR"});emit({type:"clip",durationMs:1500});return {done:Promise.resolve()};};
@@ -35,6 +37,8 @@ test("Follow-up uses the corrected words; stale rounds and invalid coaching leav
   const replay=await read(root,id);
   assert.equal(replay.meeting.coach.quote,final.text);
   assert.equal(replay.meeting.coach.turnId,4);
+  assert.equal(replay.meeting.score.total,60);
+  assert.equal(scoreMarkdown(replay.meeting.score).includes("60 / 100"),true);
   assert.equal(replay.turns[1].raw,"incorrect ASR");
   assert.ok(replay.turns[1].clip);
   assert.equal(replay.turns[3].clip,undefined);
@@ -55,6 +59,7 @@ test("A long session resumes, follows the latest answer and coaches from any rou
  async function request(op,{evidence}){
   if(op==="rehearseQuestion")return "What did you review?";
   if(op==="rehearseTranslation")return "你核對了什麼？";
+  if(op==="candidateScore")return grading(evidence.turns.find(t=>t.role==="candidate"));
   const rows=evidence.sentences;
   if(op==="candidateCoach"){
    assert.equal(rows.length,20);
@@ -77,4 +82,32 @@ test("A long session resumes, follows the latest answer and coaches from any rou
  assert.equal(replay.turns.length,40);
  assert.equal(replay.meeting.coach.quote,"I reviewed sample 3.");
  assert.deepEqual(replay.turns.map(t=>t.id),Array.from({length:40},(_,i)=>i+1));
+});
+
+test("Scores reject fabricated evidence, missing criteria and out-of-range grades",()=>{
+ const turns=[{id:2,role:"candidate",text:"I checked the counts."}];
+ const valid=JSON.parse(grading(turns[0]));
+ assert.equal(scorecard(JSON.stringify(valid),turns).total,60);
+ for(const change of [v=>v.criteria[0].score=26,v=>v.criteria[0].score=NaN,v=>v.criteria[0].quote="invented",v=>v.criteria[0].turnId=1,v=>v.criteria[0].key="clarity",v=>v.criteria.pop()]){
+  const v=structuredClone(valid);change(v);assert.throws(()=>scorecard(JSON.stringify(v),turns));
+ }
+});
+
+test("A failed grading request preserves the final draft for retry",async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-grading-test-"));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ let fail=true;
+ const request=async(op,data)=>{
+  if(op==="rehearseQuestion")return "What did you test?";
+  if(op==="rehearseTranslation")return "你測試了什麼？";
+  if(op==="candidateFollow")return JSON.stringify({id:1,en:"How did you check?",zh:"如何檢查？"});
+  if(op==="candidateCoach")return JSON.stringify({id:1,reasonEn:"Explain.",reasonZh:"說明。",drillEn:"Add evidence.",drillZh:"補證據。"});
+  if(fail)throw Error("offline");return grading(data.evidence.turns[1]);
+ };
+ const run=(op,p={})=>handle(op,p,{root,request});
+ let d=await run("selfBegin",{resume:"Example",job:"Test role"});
+ d=await run("selfConfirm",{uuid:d.uuid,round:1,text:"I tested counts."});
+ const p={uuid:d.uuid,round:2,text:"I compared rows."};
+ await assert.rejects(run("selfConfirm",p),/offline/);
+ assert.equal((await run("selfLoad")).round,2);assert.deepEqual(await history(root),[]);
+ fail=false;const result=await run("selfConfirm",p);assert.equal((await read(root,result.id)).turns.length,4);
 });

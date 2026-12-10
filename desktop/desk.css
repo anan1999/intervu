@@ -76,3 +76,7 @@ body[data-cue-size="large"] { --cue-size: 1.75rem; }
   .desk .deskgrid:has(.rt-live) { grid-template-columns: minmax(0,1fr); }
   .deskgrid:has(.rt-live) > .stack + .stack { grid-template-columns: repeat(auto-fit,minmax(min(14rem,100%),1fr)); }
 }
+
+.url-preview { margin: 1rem 0; padding: 1rem; border: 1px solid #b9cbd9; border-radius: .7rem; background: #f5f9fc; }
+.url-preview p { overflow-wrap: anywhere; }
+.score-item + .score-item { border-top: 1px solid #d7e0e8; margin-top: 1rem; padding-top: .5rem; }
