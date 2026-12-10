@@ -58,9 +58,17 @@ if(Test-Path $payload){$payload=Join-Path $build ("installer-payload-"+[guid]::N
 New-Item -Force -ItemType Directory $payload,$assets | Out-Null
 SyncDir "$build/electron" $payload
 Move-Item -LiteralPath "$payload/electron.exe" -Destination "$payload/Intervu Desk.exe"
-SyncDir "$root/desktop" "$assets/app"
+New-Item -ItemType Directory -Force "$assets/app","$assets/sample","$assets/licenses" | Out-Null
+foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','renderer.js','desk.css','index.html')){
+  Copy-Item -LiteralPath "$root/desktop/$file" -Destination "$assets/app"
+}
 foreach($d in @('core','python','models')){SyncDir "$stage/$d" "$assets/$d"}
-foreach($d in @('sample','licenses')){SyncDir "$root/$d" "$assets/$d"}
+foreach($file in @('profile.json','turns.json','question.wav','response.wav','followup.wav')){
+  Copy-Item -LiteralPath "$root/sample/$file" -Destination "$assets/sample"
+}
+foreach($file in @('InterviewCopilot-MIT.txt','jt-live-whisper-Apache-2.0.txt','Whisper-Base-Model.md','Whisper-MIT.txt')){
+  Copy-Item -LiteralPath "$root/licenses/$file" -Destination "$assets/licenses"
+}
 New-Item -Type Directory -Force "$assets/audio","$assets/design-demos/business" | Out-Null
 Copy-Item -LiteralPath audio/worker.py -Destination "$assets/audio"
 Copy-Item -LiteralPath LICENSE,THIRD-PARTY.md -Destination "$assets/licenses"
@@ -71,7 +79,7 @@ $list="$build/uninstall-$buildId.nsh"
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {'Delete "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 $entries+=@(Get-ChildItem -LiteralPath $payload -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {'RMDir "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 [IO.File]::WriteAllLines($list,[string[]]$entries,[Text.UTF8Encoding]::new($true))
-$out="$dist/Intervu-Desk-0.1.0-win-x64-Setup.exe"
+$out="$dist/Intervu-Desk-0.2.0-win-x64-Setup.exe"
 & "$build/nsis/makensis.exe" /NOCD /V2 ("/DPAYLOAD=.build\"+[IO.Path]::GetFileName($payload)) "/DOUTFILE=.build\Intervu-$buildId.exe" "/DFILELIST=.build\uninstall-$buildId.nsh" 'packaging\desk.nsi'
 if($LASTEXITCODE){throw 'NSIS build failed'}
 Move-Item -Force -LiteralPath "$build/Intervu-$buildId.exe" -Destination $out

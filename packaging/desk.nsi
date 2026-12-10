@@ -17,7 +17,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Intervu Desk.lnk" "$INSTDIR\Intervu Desk.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "DisplayName" "Intervu Desk"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "DisplayVersion" "0.1.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "DisplayVersion" "0.2.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "Publisher" "Intervu contributors"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd

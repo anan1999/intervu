@@ -1,6 +1,7 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process');
 const exe=path.resolve(process.argv[2]), out=path.resolve(process.argv[3]), profile=fs.mkdtempSync(path.join(os.tmpdir(),'intervu-ui-'));
-const child=spawn(exe,['--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile],{windowsHide:true,stdio:'ignore'});
+const dev=path.basename(exe).toLowerCase()==='electron.exe';
+const child=spawn(exe,[...(dev?[path.resolve('desktop')]:[]),'--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile],{windowsHide:true,stdio:'ignore'});
 const wait=t=>new Promise(r=>setTimeout(r,t));
 let ws;
 async function poll(fn,limit=60000){
@@ -16,7 +17,30 @@ async function poll(fn,limit=60000){
  const ev=async expr=>{const result=await cmd('Runtime.evaluate',{expression:expr,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception.description);return result.result.value};
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
- await poll(()=>ev("document.getElementById('status').textContent==='就緒'"));
+ await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(process.argv[4]==='rehearsal'){
+   const resume='On a synthetic test board I measured median filter latency from 26.40 ms to 14.80 ms. Median request latency went from 78.20 ms to 71.60 ms. Output agreement measured 96.8% and 96.1%.';
+   await ev("const field=document.querySelector('#resume');field.value="+JSON.stringify(resume)+";field.dispatchEvent(new Event('input',{bubbles:true}));const role=document.querySelector('#role');role.value='0';role.dispatchEvent(new Event('change',{bubbles:true}))");
+   await click('[data-action=rehearse]');
+   await poll(async()=>{const state=await ev("({notice:document.getElementById('notice').textContent,status:document.getElementById('status').textContent})");if(state.status==='請檢查設定')throw Error(state.notice);return state.status.includes('演練已保存');},480000);
+   await cmd('Page.reload');
+   await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+   await click('[data-page=review]');
+   await poll(()=>ev("document.querySelectorAll('.history-line audio').length===3"));
+   await poll(()=>ev("[...document.querySelectorAll('audio')].every(a=>a.readyState>=1&&a.duration>0&&!a.error)"));
+   const receipt=await ev("(async()=>{const h=await window.desk.invoke('history');return await window.desk.invoke('get',{id:h[0].id})})()");
+   if(receipt.meeting.resume!==resume||receipt.turns.length!==3||!receipt.turns.some(t=>t.sources.some(s=>/\d/.test(s.quote))))throw Error('Missing numeric source citation or replay');
+   for(const turn of receipt.turns.filter(t=>t.answer)){
+     for(const c of turn.sources)if(resume.slice(c.start,c.start+c.length)!==c.quote)throw Error('Incorrect source offset');
+     for(const number of turn.answer.match(/\d+(?:\.\d+)?/g)||[])if(!turn.sources.some(c=>c.quote.includes(number)))throw Error('Uncited number '+number);
+   }
+   if(!receipt.turns.every(t=>t.text&&t.translation)||!receipt.turns[2].answer||errors.length)throw Error('Incomplete bilingual replay');
+   await click('.source summary');
+   if(!await ev("document.querySelector('.source[open] mark').textContent.length>0"))throw Error('Source highlight failed');
+   fs.writeFileSync(out,JSON.stringify(receipt,null,2));
+   console.log('One-click Codex rehearsal, follow-up, bilingual ASR, three playable clips, citations and reload passed.');
+   await cmd('Page.close');ws.close();return;
+ }
  await click('[data-page=setup]');
  if(process.argv[4]==='codex')await ev("const select=document.querySelector('#provider');select.value='codex';select.dispatchEvent(new Event('change',{bubbles:true}))");
  else await ev("document.querySelector('#url').value='http://127.0.0.1:18497/v1';document.querySelector('#model').value='desk-test'");

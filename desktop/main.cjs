@@ -6,6 +6,10 @@ const runtime=app.isPackaged?process.resourcesPath:path.resolve(__dirname,"../.b
 const content=app.isPackaged?process.resourcesPath:path.resolve(__dirname,"..");
 const python=path.join(runtime,"python","python.exe");
 const worker=path.join(content,"audio","worker.py");
+const rehearsal=require("./rehearsal.cjs");
+const practiceDir=()=>path.join(app.getPath("userData"),"rehearsals");
+const getMeeting=id=>id.startsWith("practice:")?rehearsal.read(practiceDir(),id):request("get",{meeting:id});
+let practicing=false;
 const modelPath=path.join(runtime,"models","whisper-base");
 let win,core,active=null,capture=null,probe=null,nextId=0,starting=false,ending=false;
 const pending=new Map();
@@ -52,7 +56,7 @@ async function onceAudio(args,kind){
   let result;const run=audio(args,v=>{if(v.type===kind)result=v;});await run.done;if(!result)throw Error("語音程序沒有回傳結果");return result;
 }
 async function start(p){
-  if(active||starting||ending||probe)throw Error("請先完成目前的面試或音源檢查");starting=true;
+  if(active||starting||ending||probe||practicing)throw Error("請先完成目前的面試或音源檢查");starting=true;
   try{
     await applyConfig(config());const id=await request("start",{resume:p.resume,job:p.job,title:p.title});active=id;
     const args=p.demo?["fixture","--fixture",path.join(content,"sample","turns.json")]:["live","--mic",String(p.mic),"--loop",String(p.loop)];
@@ -93,7 +97,7 @@ async function dispatch(op,p){
     }
     case "devices":return (await onceAudio(["devices"],"devices")).items;
     case "probe":{
-      if(active||starting||probe)throw Error("已有面試或音源檢查進行中");
+      if(active||starting||probe||practicing)throw Error("已有面試或音源檢查進行中");
       const result={system:false,microphone:false};
       const run=audio(["probe","--model",modelPath,"--path",path.join(content,"sample","question.wav"),"--loop",String(p.loop),"--mic",String(p.mic)],v=>{
         if(v.type==="segment"){
@@ -116,15 +120,23 @@ async function dispatch(op,p){
     case "sample":return JSON.parse(fs.readFileSync(path.join(content,"sample","profile.json"),"utf8"));
     case "start":return start(p);
     case "stop":return stop();
-    case "history":return request("history");
-    case "get":return request("get",{meeting:p.id});
+    case "rehearse":{
+      if(active||starting||ending||probe||practicing)throw Error("請先完成目前場次");
+      practicing=true;
+      try{
+        const cfg=config();
+        return await rehearsal.run({root:practiceDir(),resume:p.resume,job:p.job,title:p.title,model:cfg.provider==="codex"?cfg.model:"",request,audio,modelPath,progress:message=>send({evt:"practiceProgress",message})});
+      }finally{practicing=false;}
+    }
+    case "history":return [...await rehearsal.history(practiceDir()),...await request("history")];
+    case "get":return getMeeting(p.id);
     case "summary":if(active)throw Error("請先保存面試");await applyConfig(config());return request("summary",{meeting:p.id});
     case "export":{
-      const {meeting,turns}=await request("get",{meeting:p.id});
+      const {meeting,turns}=await getMeeting(p.id);
       const out=await dialog.showSaveDialog(win,{defaultPath:"intervu-"+meeting.id.slice(0,8)+".md",filters:[{name:"Markdown",extensions:["md"]}]});
       if(out.canceled)return false;
       const stamp=n=>new Date(n).toISOString().slice(11,19);
-      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="candidate"?"我":"面試官")+"　"+t.text+(t.translation?"\n\n"+t.translation:"")).join("\n\n");
+      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="candidate"?(meeting.kind==="practice"?"模擬應試者":"我"):"面試官")+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(meeting.kind==="practice"&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
       fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+"\n\n## 逐字稿\n\n"+text+"\n\n## 摘要\n\n"+meeting.summary,"utf8");return true;
     }
     default:throw Error("未知操作");
@@ -135,7 +147,7 @@ app.whenReady().then(()=>{
   ipcMain.handle("desk",(event,op,p)=>{if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw Error("無效視窗");return dispatch(op,p);});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   win.webContents.on("will-navigate",e=>e.preventDefault());
-  win.on("close",e=>{if(active||starting||ending){e.preventDefault();send({evt:"warning",message:"請先按「結束並保存」，再關閉視窗。"});}});
+  win.on("close",e=>{if(active||starting||ending||practicing){e.preventDefault();send({evt:"warning",message:practicing?"演練完成後即可關閉視窗。":"請先按「結束並保存」，再關閉視窗。"});}});
   const query={};
   if(process.argv.includes("--audio-check")){
     query.view="setup";

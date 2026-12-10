@@ -87,6 +87,7 @@ def wav_test(args, recognize):
             pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype("float32") / 32768
             pcm = pcm.reshape(-1, wav.getnchannels()).mean(axis=1)
             recognize(row["role"], to_16k(pcm, wav.getframerate()), row["ms"])
+            emit("clip",durationMs=round(1000*wav.getnframes()/wav.getframerate()))
 
 
 class Utterance:
