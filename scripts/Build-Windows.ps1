@@ -20,7 +20,7 @@ function Fetch([string]$url,[string]$file,[string]$sha) {
 }
 function SyncDir([string]$from,[string]$to) {
   # robocopy handles non-ASCII paths and copies directory contents without nesting.
-  & robocopy $from $to /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+  & robocopy $from $to /E /XD __pycache__ /XF *.pyc *.pdb /NFL /NDL /NJH /NJS /NP | Out-Null
   if($LASTEXITCODE -ge 8){throw "Copy failed: $from"}
 }
 Fetch 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip' "$cache/python.zip" '009D6BF7E3B2DDCA3D784FA09F90FE54336D5B60F0E0F305C37F400BF83CFD3B'
