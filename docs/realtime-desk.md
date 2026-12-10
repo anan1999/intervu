@@ -32,6 +32,6 @@
 
 ## 閱讀時的操作
 
-正在讀的完整句留在主卡，下一題先出現在下方。按「換讀這句」或用鍵盤將焦點移到按鈕並按 Enter，才會替換主卡。開始講話或按「保留這句」會固定文字。字級偏好會留在此 Windows 使用者的 Desk，提示可選 18、22、28px（100% 縮放）。
+正在讀的完整句留在主卡，下一題先出現在下方。按「換讀這句」或用鍵盤將焦點移到按鈕並按 Enter，才會替換主卡。開始講話或按「保留這句」會固定文字。字級偏好會留在此 Windows 使用者的 Desk，提示可選 16、20、28px（100% 縮放）。
 
-頁標題採 28px，內文採 16px。Windows 的文字層級、Teams 的字幕字級設定、PowerPoint 的講者備忘和下一張投影片，以及 W3C 的自動更新內容指引，是這個版面的設計參考。[Windows Typography](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/typography) · [Teams live captions](https://support.microsoft.com/en-au/teams/meetings/use-live-captions-in-microsoft-teams-meetings) · [PowerPoint Presenter View](https://support.microsoft.com/en-gb/powerpoint/training/use-presenter-view-in-powerpoint?nochrome=true) · [W3C SC 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html)
+頁標題採 26px，內文採 16px。Windows 的文字層級、Teams 的字幕字級設定、PowerPoint 的講者備忘和下一張投影片，以及 W3C 的自動更新內容指引，是這個版面的設計參考。[Windows Typography](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/typography) · [Teams live captions](https://support.microsoft.com/en-au/teams/meetings/use-live-captions-in-microsoft-teams-meetings) · [PowerPoint Presenter View](https://support.microsoft.com/en-gb/powerpoint/training/use-presenter-view-in-powerpoint?nochrome=true) · [W3C SC 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html)

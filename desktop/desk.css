@@ -14,22 +14,22 @@
 body.desk {
   --type-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
   --type-zh: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
-  --cue-size: 1.375rem;
+  --cue-size: 1.25rem;
   --bg: #f3f5f7;
   --ink: #172938;
   --muted: #4c6071;
   --line: #d3dce3;
   font: 400 1rem/1.55 var(--type-ui);
 }
-body[data-cue-size="small"] { --cue-size: 1.125rem; }
+body[data-cue-size="small"] { --cue-size: 1rem; }
 body[data-cue-size="large"] { --cue-size: 1.75rem; }
 .desk .mast { margin-bottom: 1rem; }
-.desk .mast h1 { font: 600 1.75rem/1.32 var(--type-ui); letter-spacing: 0; }
+.desk .mast h1 { font: 600 1.625rem/1.32 var(--type-ui); letter-spacing: 0; }
 .desk .mast p, .desk .sidebar nav button { font-size: .9375rem; }
-.desk .pane h2 { font: 600 1.125rem/1.45 var(--type-ui); }
+.desk .pane h2 { font: 600 1.0625rem/1.45 var(--type-ui); }
 .desk .question h2.quote, .desk #live-caption {
   margin: .65rem 0 .4rem; max-width: 65ch;
-  font: 500 1.1875rem/1.55 var(--type-ui); letter-spacing: 0; text-wrap: wrap;
+  font: 500 1.125rem/1.55 var(--type-ui); letter-spacing: 0; text-wrap: wrap;
 }
 .desk .question .zh { font: 400 1rem/1.65 var(--type-ui); color: var(--muted); }
 .desk .question { border-top: 1px solid var(--line); }
