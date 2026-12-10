@@ -142,7 +142,8 @@ class RealtimeHints {
     const type = e.type;
     if (type==="session.created") {
       this.send({type:"session.update",session:{type:"realtime",instructions:this.instructions,
-        output_modalities:["text"],max_output_tokens:192,
+        // The cap includes reasoning tokens; 192 can end before any spoken text.
+        output_modalities:["text"],max_output_tokens:1024,
         audio:{input:{format:{type:"audio/pcm",rate:24000},turn_detection:{type:"server_vad",
           silence_duration_ms:silenceMs,prefix_padding_ms:prefixMs,create_response:false,interrupt_response:false}}}}});
     } else if (type==="session.updated" && !this.ready) {
