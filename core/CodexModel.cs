@@ -1,8 +1,11 @@
 using System.Diagnostics;
 using System.Text;
+using Microsoft.Win32;
+using System.Runtime.Versioning;
 
 namespace Intervu;
 
+[SupportedOSPlatform("windows")]
 internal static class CodexModel
 {
     static readonly Lazy<string> Binary=new(Executable);
@@ -19,17 +22,13 @@ internal static class CodexModel
         var native=candidates.FirstOrDefault(File.Exists);
         if(native!=null)return native;
         // The Store installation may expose the CLI only inside the desktop app's own PATH.
-        var ps=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
-        var lookup=new ProcessStartInfo(ps){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        foreach(var arg in new[]{"-NoProfile","-NonInteractive","-Command","(Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue).InstallLocation"})lookup.ArgumentList.Add(arg);
-        using(var process=Process.Start(lookup)){
-            if(process!=null&&process.WaitForExit(5000)){
-                var location=process.StandardOutput.ReadToEnd().Trim();
-                if(Path.IsPathFullyQualified(location)){
-                    native=Path.Combine(location,"app","resources","codex.exe");
-                    if(File.Exists(native))return native;
-                }
-            }else if(process!=null)process.Kill(true);
+        using var packages=Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+        foreach(var name in (packages?.GetSubKeyNames()??[]).Where(n=>n.StartsWith("OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)&&n.EndsWith("__2p2nqsd0c76g0",StringComparison.OrdinalIgnoreCase)).OrderDescending()){
+            using var package=packages!.OpenSubKey(name);
+            if(package?.GetValue("PackageRootFolder") is string location&&Path.IsPathFullyQualified(location)){
+                native=Path.Combine(location,"app","resources","codex.exe");
+                if(File.Exists(native))return native;
+            }
         }
         throw new InvalidOperationException("找不到 Codex CLI。請安裝官方 Windows CLI，執行 codex login，然後重新開啟 Desk。也可用 INTERVU_CODEX_EXE 指定 codex.exe 的完整路徑。");
     }

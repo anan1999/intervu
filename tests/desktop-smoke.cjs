@@ -21,7 +21,7 @@ async function poll(fn,limit=60000){
  if(process.argv[4]==='codex')await ev("const select=document.querySelector('#provider');select.value='codex';select.dispatchEvent(new Event('change',{bubbles:true}))");
  else await ev("document.querySelector('#url').value='http://127.0.0.1:18497/v1';document.querySelector('#model').value='desk-test'");
  await click('[data-action=check]');
- await poll(()=>ev("document.getElementById('notice').textContent.includes('連線成功')"));
+ await poll(async()=>{const state=await ev("({notice:document.getElementById('notice').textContent,status:document.getElementById('status').textContent})");if(state.status==='請檢查設定')throw Error(state.notice);return state.notice.includes('連線成功');},180000);
  await click('[data-page=prep]');await click('[data-action=fixture]');
  await poll(()=>ev("document.getElementById('status').textContent.includes('收音已停止')"),180000);
  await click('[data-action=stop]');

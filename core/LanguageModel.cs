@@ -34,6 +34,7 @@ public sealed class LanguageModel
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(3));
         var token=timeout.Token;
         if(codex){
+            if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("需要 Windows Codex CLI");
             var reply=await CodexModel.Ask(system,user,model,token);
             delta?.Invoke(reply);
             return reply;
