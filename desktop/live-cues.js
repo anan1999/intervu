@@ -26,9 +26,9 @@ function resumeCue(question,resume){
  return best;
 }
 function priorTurns(them){
- const turns=state.rows.filter(t=>t.id!==them?.id&&t.role==="interviewer").slice(-8).reverse();
+ const turns=state.rows.slice(-12);
  if(!turns.length)return "";
- return pane(bi("先前的問題與回答","Earlier questions and answers"),turns.map(t=>'<article class="history-line"><small>'+clock(t.ms)+'</small><p>'+esc(t.text)+'</p><p class="prior-translation">'+esc(t.translation)+'</p><p class="prior-answer">'+esc(t.answer)+'</p></article>').join(""));
+ return pane(bi("連續對話脈絡 · 最近 12 段","Conversation context · last 12 segments"),turns.map(t=>'<article class="history-line"><small>'+clock(t.ms)+' · '+(t.role==="candidate"?bi("我（麥克風）","Me (microphone)"):bi("面試官（系統音訊）","Interviewer (system audio)"))+'</small><p>'+esc(t.text)+'</p><p class="prior-translation">'+esc(t.translation||t.translationError||"")+'</p><p class="prior-answer">'+esc(t.answer)+'</p></article>').join(""));
 }
 
 // A quick answer must fill the requested slot with a unique, verbatim résumé sentence.

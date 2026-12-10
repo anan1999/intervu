@@ -65,9 +65,9 @@ function realtimePanel(){
  return '<section class="pane answer rt-live"><div class="rt-toolbar"><h2>'+bi("Realtime 即時提示","Realtime live cues")+'</h2><label>'+bi("字級","Text size")+
    ' <select id="cue-size">'+cueSizes.map((key,i)=>'<option value="'+key+'">'+[bi("小","Small"),bi("標準","Standard"),bi("大","Large")][i]+'</option>').join("")+'</select></label></div>'+
    '<div class="rt-primary"><h3 id="reading-label"></h3><p class="suggest" id="reading-cue" tabindex="-1"><span id="realtime-cue"></span></p><small id="realtime-status"></small>'+
-   '<button type="button" id="keep-cue">'+bi("保留這句","Hold this line")+'</button></div>'+
+   '<button type="button" id="keep-cue">'+bi("固定目前回答","Hold this answer")+'</button><button type="button" id="previous-cue">'+bi("上一個回答","Previous answer")+'</button></div>'+
    '<div class="rt-next" hidden><h3 id="followup-label"></h3><p class="rt-latest-slot suggest"></p>'+
-   '<button type="button" id="take-cue">'+bi("換讀這句","Read this cue")+'</button></div><span class="rt-reader" role="status" aria-atomic="true"></span></section>';
+   '<button type="button" id="take-cue">'+bi("切換至最新回答","Read latest answer")+'</button></div><p class="muted">'+bi("完成的回答會固定，只有按「切換至最新回答」才換題。系統音訊＝面試官；麥克風＝你，並非人聲身分辨識。建議使用耳機避免回音。","Completed answers stay held until you choose the latest answer. System audio = interviewer; microphone = you. This is source routing, not speaker identification. Use headphones to avoid echo.")+'</p><span class="rt-reader" role="status" aria-atomic="true"></span></section>';
 }
 function syncRealtimePanel(){
  const current=$("realtime-cue");
@@ -101,6 +101,7 @@ function syncRealtimePanel(){
  const keep=$("keep-cue"),take=$("take-cue");
  keep.hidden=!held||held.locked||split;
  take.hidden=!split||!completeCue(cue);
+ $("previous-cue").hidden=!(state.cueHistory||[]).some(c=>c.revision<(held?.revision??cue.revision));
  $("cue-size").value=cueSize();
  const announcement=cue.status==="done"?raw:"";
  const reader=panel.querySelector(":scope > .rt-reader");
@@ -117,9 +118,12 @@ function updateRealtimeCue(e){
  const old=state.realtimeCue;
  if(old?.meeting===e.meeting&&(e.revision<old.revision||(old.status==="done"&&old.revision===e.revision&&e.status==="streaming")))return;
  state.realtimeCue=e;
+ if(e.status==="done"&&e.text){state.cueHistory??=[];state.cueHistory=state.cueHistory.filter(c=>c.revision!==e.revision);state.cueHistory.push({...e});state.cueHistory=state.cueHistory.slice(-12);}
+ if(!state.readingCue&&old?.text&&["streaming","done"].includes(old.status)&&e.revision>old.revision)
+   state.readingCue={revision:old.revision,text:old.text,locked:true};
  const usable=completeCue(e);
  if(usable&&(!state.readingCue||(e.revision===state.readingCue.revision&&!state.readingCue.locked)))
-   state.readingCue={revision:e.revision,text:usable,locked:!!state.speaking?.candidate};
+   state.readingCue={revision:e.revision,text:usable,locked:e.status==="done"||!!state.speaking?.candidate};
  if(e.status==="error"&&e.text)note(e.text);
  syncRealtimePanel();
 }
@@ -143,9 +147,9 @@ function live(){
   const me=state.rows.filter(t=>t.role==="candidate").at(-1);
   const lastQuestion=state.partial?null:them;
   return head(T("面談工作台"),state.active?T("雙向辨識與翻譯"):T("尚未開始收音"))+'<div class="grid deskgrid"><div class="stack">'+(state.config.realtime?realtimePanel():"")+("<section class=\"pane question\"><span class=\"labels\">"+T("面試官原話")+"</span>")+
-    liveCue(them)+(them&&!state.partial?'<h2 class="quote" lang="'+(them.lang==="zh"?"zh-Hant-TW":"en")+'">'+esc(them.text)+'</h2><p class="zh">'+esc(them.translation||T("翻譯中…"))+'</p>':(state.partial?"":("<p class=\"liveblank\">"+T("等待對方發言")+"</p>")))+'</section>'+('<section class="pane answer" '+(state.config.realtime?'hidden':'')+'><span class="labels">'+T("根據履歷的回答建議")+"</span>")+
+    liveCue(them)+(them&&!state.partial?'<h2 class="quote" lang="'+(them.lang==="zh"?"zh-Hant-TW":"en")+'">'+esc(them.text)+'</h2><p class="zh">'+esc(them.translation||them.translationError||T("翻譯中…"))+'</p>':(state.partial?"":("<p class=\"liveblank\">"+T("等待對方發言")+"</p>")))+'</section>'+('<section class="pane answer" '+(state.config.realtime?'hidden':'')+'><span class="labels">'+T("根據履歷的回答建議")+"</span>")+
     quickPanel(them)+(lastQuestion?'<p class="muted">'+clock(lastQuestion.ms)+'　'+esc(lastQuestion.text)+'</p>':'')+'<p id="draft" class="suggest" lang="en">'+esc(lastQuestion?.answer||T("等待問題…"))+'</p>'+(lastQuestion?.evidence?("<details><summary>"+T("本題提供給模型的履歷段落")+"</summary><p class=\"asr\">")+esc(lastQuestion.evidence)+'</p></details>':'')+'</section></div><div class="stack">'+pane(T("雙音軌輸入"),'<p role="status" id="overlap-note" '+(state.speaking?.interviewer&&state.speaking?.candidate?'':'hidden')+'>'+bi("雙音軌同時有聲音，正在分軌辨識。","Both inputs are active. Transcribing each channel separately.")+'</p>'+["interviewer","candidate"].map((k,i)=>'<div class="meterrow">'+(i?T("麥克風"):T("系統音訊"))+'<meter id="'+k+'" min="0" max="0.12" value="'+(state.rms[k]||0)+'"></meter></div>').join(""))+
-  pane(T("我的最近實答"),me?'<p class="last">'+esc(me.text)+'</p><p>'+esc(me.translation||T("翻譯中…"))+'</p>':("<p>"+T("等待發言")+"</p>"))+'</div></div>'+priorTurns(state.partial?null:them)+'<div class="tools">'+(state.active?btn("stop",T("結束並保存"),true):btn("prep",T("回到準備資料")))+'</div>';
+  pane(T("我的最近實答"),me?'<p class="last">'+esc(me.text)+'</p><p>'+esc(me.translation||me.translationError||T("翻譯中…"))+'</p>':("<p>"+T("等待發言")+"</p>"))+'</div></div>'+priorTurns(state.partial?null:them)+'<div class="tools">'+(state.active?btn("stop",T("結束並保存"),true):btn("prep",T("回到準備資料")))+'</div>';
 }
 const langs=(id,v)=>'<label>'+({them:T("面試官說"),me:T("我說")}[id])+'<select id="'+id+'">'+[["en",T("英文")],["zh",T("中文")],["auto",T("自動辨識")]].map(([k,n])=>'<option value="'+k+'" '+(k===v?"selected":"")+'>'+n+'</option>').join("")+'</select></label>';
 function effortOptions(model,chosen){
@@ -223,7 +227,7 @@ async function start(demo){
  if(state.active)throw Error(T("請先結束目前場次"));
  if(demo){Object.assign(state,await call("sample"));}
  state.rows=[];state.speaking={};state.partial=null;state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
- state.realtimeCue=null;state.readingCue=null;state.awaitingRealtimeStart=true;
+ state.realtimeCue=null;state.readingCue=null;state.cueHistory=[];state.awaitingRealtimeStart=true;
  try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),resume:state.resume,job:state.job,mic:state.mic,loop:state.loop,them:state.them,me:state.me,demo});}
  finally{state.awaitingRealtimeStart=false;}
  if(state.realtimeCue?.meeting!==state.active){state.realtimeCue=null;state.readingCue=null;}
@@ -254,6 +258,10 @@ document.addEventListener("click",async e=>{
      state.readingCue={revision:cue.revision,text,locked:true};
    }
    lockReading();$("reading-cue")?.focus({preventScroll:true});return;
+ }
+ if(b.id==="previous-cue"){
+   const prior=(state.cueHistory||[]).findLast(c=>c.revision<(state.readingCue?.revision??state.realtimeCue?.revision??0));
+   if(prior){state.readingCue={revision:prior.revision,text:prior.text,locked:true};syncRealtimePanel();}return;
  }
  if(b.dataset.jump){$("turn-"+b.dataset.jump)?.focus();return;}
  try{if(b.dataset.page){await page(b.dataset.page);return;}
@@ -329,6 +337,7 @@ window.desk.onEvent(e=>{
  if(e.evt==="segment"){if(e.role==="interviewer"&&state.partial?.ms<=e.ms)state.partial=null;state.rows.push({id:e.turn,role:e.role,ms:e.ms,text:e.text,lang:e.lang,quickAnswer:e.role==="interviewer"?quickAnswer(e.text,state.resume):"",translation:"",answer:""});}
  else {const r=state.rows.find(t=>t.id===e.turn);if(!r)return;
    if(e.evt==="translation")r.translation=e.text;
+   if(e.evt==="translationUnavailable")r.translationError=e.message;
    if(e.evt==="answerStart"){r.evidence=e.evidence;state.focus=r.id;}
    if(e.evt==="answerDelta"){r.answer+=e.text;}
    if(e.evt==="answer"){r.answer=e.text;}

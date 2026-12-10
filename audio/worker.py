@@ -8,6 +8,7 @@ import collections
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -59,6 +60,23 @@ def devices(pa, api):
     return options
 
 
+def repetitive_transcript(text):
+    # Reject decoder loops, not ordinary hesitation or emphasis. Do not silently
+    # turn an unreliable hypothesis into something the candidate supposedly said.
+    compact = re.sub(r"[\W_]+", "", text, flags=re.UNICODE).lower()
+    if len(compact) < 24:
+        return False
+    for width in range(1, min(60, len(compact)//5)+1):
+        for start in range(len(compact)-width*5+1):
+            unit = compact[start:start+width]
+            count = 1
+            while compact.startswith(unit, start+count*width):
+                count += 1
+            if count >= (8 if width == 1 else 5) and count*width >= len(compact)*.65:
+                return True
+    return False
+
+
 def transcriber(model_path, langs, live=False):
     from faster_whisper import WhisperModel
     from opencc import OpenCC
@@ -68,11 +86,16 @@ def transcriber(model_path, langs, live=False):
 
     def recognize(role, pcm, start_ms, alternative=""):
         lang = langs[role]
-        decode = {"beam_size": 1, "best_of": 1, "temperature": 0.0} if live else {"beam_size": 3}
+        decode = {"beam_size": 1, "best_of": 1, "temperature": 0.0,
+                  "max_new_tokens": min(256, max(48, round(len(pcm)/16000*18)))} if live else {"beam_size": 3}
         parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang, **decode,
-                                       condition_on_previous_text=False, vad_filter=False,
+                                       condition_on_previous_text=False, vad_filter=live,
+                                       vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 150} if live else None,
                                        hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
         text = "".join(p.text for p in parts).strip()
+        if repetitive_transcript(text):
+            emit("warning", role=role, ms=start_ms, message="偵測到不可靠的重複辨識，這段未列為實答。請確認麥克風並重說。 / Repetitive recognition rejected; check the microphone and repeat.")
+            return
         if text:
             emit("segment", role=role, ms=start_ms, lang=info.language, alternative=alternative,
                  text=convert(text) if info.language == "zh" else text)
@@ -228,7 +251,7 @@ def capture(args, pa, api, recognize, on_ready=None):
     origin = time.monotonic()
     streams, segments = [], {}
     packets = queue.Queue(maxsize=800)
-    jobs = queue.Queue(maxsize=128)
+    jobs = queue.Queue(maxsize=8)
     dropped = threading.Event()
     def run_asr():
         while True:
@@ -246,7 +269,14 @@ def capture(args, pa, api, recognize, on_ready=None):
             try:
                 jobs.put_nowait((role, *utterance, alternative))
             except queue.Full:
-                emit("warning", message="辨識佇列已滿，音訊缺段，請使用較快的辨識模型。")
+                # Keep acquisition current instead of processing minutes of old
+                # audio. Surface the loss; never pretend the transcript is complete.
+                try:
+                    jobs.get_nowait()
+                except queue.Empty:
+                    pass
+                jobs.put_nowait((role, *utterance, alternative))
+                emit("warning", message="辨識跟不上收音，已略過最舊的待辨識片段；請核對逐字稿。 / Recognition backlog: oldest pending audio skipped.")
     def build_stream(role, idx):
         d = pa.get_device_info_by_index(idx)
         if bool(d.get("isLoopbackDevice")) != (role == "interviewer"):

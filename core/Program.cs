@@ -16,21 +16,29 @@ LanguageModel? llm=null;
 string live="";
 bool realtimeHints=false;
 var jobs=new List<Task>();
-var translationGate=new SemaphoreSlim(1);
+var translationGate=new SemaphoreSlim(2);
+var translationSync=new object();
+var liveTranslations=new Dictionary<string,CancellationTokenSource>();
 var answerSlots=new SemaphoreSlim(2);
 string Str(JsonElement e,string name,string fallback="")=>e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()!:fallback;
 bool Question(string text)=>QuestionDetector.IsQuestion(text)||text.TrimEnd().EndsWith('？')||text.TrimEnd().EndsWith('?')
     ||InterviewIntent.ChineseQuestion(text)||Regex.IsMatch(text.Trim(),@"^(為什麼|为什么|怎麼|如何|為何|請說明|請分享|可以談|why\b|how so\b|what else\b|give an example\b)",RegexOptions.IgnoreCase);
 void Warn(string id,long turn,string task,Exception e)=>Emit(new{evt="warning",meeting=id,turn,task,message=e.Message});
-async Task Translate(LanguageModel model,string id,long turn,string lang,string text,string alternative)
+async Task Translate(LanguageModel model,string id,long turn,string role,string lang,string text,string alternative)
 {
-    await translationGate.WaitAsync();
+    using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+    lock(translationSync){if(liveTranslations.TryGetValue(role,out var previous))previous.Cancel();liveTranslations[role]=cancel;}
+    var entered=false;
     try{
+        await translationGate.WaitAsync(cancel.Token);entered=true;
         var target=lang=="zh"?"natural English":"Traditional Chinese (Taiwan, 繁體中文)";
         var input=string.IsNullOrWhiteSpace(alternative)||alternative.Equals(text,StringComparison.OrdinalIgnoreCase)?text:JsonSerializer.Serialize(new{transcript=text,secondHearing=alternative});
-        var t=await model.Ask("Translate the user's utterance into "+target+". Return only the translation. Preserve names, numbers and questions. Never answer the question. If given two ASR hypotheses for the same utterance, resolve likely homophones using both. Preserve negation, quantities, units and direction of change; if genuinely ambiguous, flag the unclear word.",input,384,CancellationToken.None);
+        var t=await model.Ask("Translate the user's utterance into "+target+". Return only the translation. Preserve names, numbers and questions. Never answer the question. If given two ASR hypotheses for the same utterance, resolve likely homophones using both. Preserve negation, quantities, units and direction of change; if genuinely ambiguous, flag the unclear word.",input,384,cancel.Token);
+        cancel.Token.ThrowIfCancellationRequested();
         store.Translate(turn,t);Emit(new{evt="translation",meeting=id,turn,text=t});
-    }catch(Exception e){Warn(id,turn,"translation",e);}finally{translationGate.Release();}
+    }catch(OperationCanceledException){Emit(new{evt="translationUnavailable",meeting=id,turn,message="翻譯逾時或已讓位給最新發言，原文已保留。 / Translation timed out or yielded to newer speech; original retained."});}
+    catch(Exception e){Emit(new{evt="translationUnavailable",meeting=id,turn,message="翻譯失敗，原文已保留。 / Translation unavailable; original retained."});Warn(id,turn,"translation",e);}
+    finally{if(entered)translationGate.Release();lock(translationSync){if(liveTranslations.GetValueOrDefault(role)==cancel)liveTranslations.Remove(role);}}
 }
 async Task Suggest(LanguageModel model,string id,long turn,string question,string alternative,CancellationToken ct)
 {
@@ -156,10 +164,10 @@ async Task<object?> Dispatch(JsonElement e)
             if(!realtimeHints&&role=="interviewer"&&(Question(text)||Question(alternative))){
                 jobs.Add(Suggest(llm!,live,tid,text,alternative,CancellationToken.None));
             }
-            jobs.Add(Translate(llm!,live,tid,lang,text,alternative));return tid;
+            jobs.Add(Translate(llm!,live,tid,role,lang,text,alternative));return tid;
         case "finish":
             if(live==""||Str(e,"meeting")!=live)throw new Exception("場次已結束");
-            var sid=live;store.Finish(sid);await Task.WhenAll(jobs);jobs.Clear();live="";return sid;
+            var sid=live;store.Finish(sid);lock(translationSync){foreach(var pendingTranslation in liveTranslations.Values)pendingTranslation.Cancel();}await Task.WhenAll(jobs);jobs.Clear();live="";return sid;
         case "summary":return await Summarize(Str(e,"meeting"));
         case "history":return store.History();
         case "get":var m=store.Get(Str(e,"meeting"));return new{meeting=m,turns=store.Turns(m.Id)};

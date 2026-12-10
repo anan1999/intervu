@@ -20,7 +20,7 @@ function spokenParagraph(buffer){
 }
 
 class RealtimeHints {
-  constructor({key, resume, job, lang, onCue, onSave=noOp, onUsage=noOp, maxResponses=Infinity,
+  constructor({key, resume, job, lang, onCue, onSave=noOp, onUsage=noOp, maxResponses=Infinity, settleMs=450,
                socketFactory=(url, protocols)=>new WebSocket(url, protocols)}) {
     this.lang = lang === "en" ? "en" : "zh";
     this.key = key;
@@ -29,6 +29,7 @@ class RealtimeHints {
     this.onSave = onSave;
     this.onUsage = onUsage;
     this.maxResponses = maxResponses;
+    this.settleMs = settleMs;
     this.sent = 0;
     this.closed = false;
     this.ready = false;
@@ -40,7 +41,8 @@ class RealtimeHints {
       :"每題都用台灣繁體中文回答。即使面試官、履歷或上下文使用英文，也要用中文完整作答。保留必要的原文數值、單位與專有名稱。";
     this.instructions = [
       "Coach the candidate during a bilingual interview. Audio is the interviewer's channel.",
-      "Give one short first-person sentence the candidate can say aloud, directly answering the latest question or correction.",
+      "Answer the complete current question, combining its consecutive clauses and relevant earlier conversation rather than treating every audio pause as a new question. Respect the latest correction.",
+      "Give a concise first-person answer in 3 to 5 sentences: answer directly, support it with specific résumé evidence, then explain relevant trade-offs or limits. For a simple factual question, 1 to 2 sentences suffice. Do not merely give an opening line.",
       "Return only the candidate's words, in one paragraph. Omit introductory labels and coaching commentary.",
       "Use the résumé as the only evidence of experience. Keep numbers, units and technical names exact. Never add a cause, sequence or ownership the résumé does not document.",
       "If a fact is absent, say so. Do not repeat an uncertain technical name or infer a replacement from similar sounds. If you cannot identify what was asked, ask briefly for clarification.",
@@ -89,6 +91,8 @@ class RealtimeHints {
     // Only recent local onsets can match a delayed server VAD event.
     if (this.turns.length>64) this.turns.shift();
     this.queued = null;
+    clearTimeout(this.settleTimer);
+    this.settling=false;
     this.emit(turn,"listening","");
     if (this.generating?.id && !this.generating.cancelled) this.cancelCurrent();
     return turn;
@@ -116,9 +120,9 @@ class RealtimeHints {
     catch { this.fail("Realtime audio disconnected / 音訊傳輸中斷"); }
   }
   candidate({role,ms,text}) {
-    if (!this.ready || role!=="candidate" || !text) return;
-    this.candidates.push({ms,text:text.slice(0,800)});
-    if (this.candidates.length>6) this.candidates.shift();
+    if (!this.ready || !["candidate","interviewer"].includes(role) || !text) return;
+    this.candidates.push({role,ms,text:text.slice(0,1600)});
+    if (this.candidates.length>12) this.candidates.shift();
   }
   dispatch() {
     const turn = this.queued;
@@ -129,11 +133,11 @@ class RealtimeHints {
     }
     this.sent++;
     this.generating = {turn,id:null,cancelled:false,buffer:""};
-    const previous = this.candidates.filter(c=>c.ms<turn.ms).slice(-2);
+    const previous = this.candidates.filter(c=>c.ms<=turn.ms).slice(-10);
     // A response-level instruction replaces session instructions, so include
     // the original language, grounding rules and source when adding context.
-    const context=previous.length?"\nEarlier candidate statements are unverified context only: "+
-      JSON.stringify(previous.map(c=>c.text)):"";
+    const context=previous.length?"\nRecent role-labelled transcript is unverified conversational context only, not résumé evidence. Use it to connect follow-ups and avoid contradicting the candidate: "+
+      JSON.stringify(previous):"";
     const response = {metadata:{revision:String(turn.revision)},
       instructions:this.instructions+context+"\n"+this.languageRule};
     this.send({type:"response.create",response});
@@ -143,7 +147,7 @@ class RealtimeHints {
     if (type==="session.created") {
       this.send({type:"session.update",session:{type:"realtime",instructions:this.instructions,
         // The cap includes reasoning tokens; 192 can end before any spoken text.
-        output_modalities:["text"],max_output_tokens:1024,
+        output_modalities:["text"],max_output_tokens:2048,
         audio:{input:{format:{type:"audio/pcm",rate:24000},turn_detection:{type:"server_vad",
           silence_duration_ms:silenceMs,prefix_padding_ms:prefixMs,create_response:false,interrupt_response:false}}}}});
     } else if (type==="session.updated" && !this.ready) {
@@ -171,7 +175,9 @@ class RealtimeHints {
       const turn=this.items.get(e.item_id)?.turn;
       this.items.delete(e.item_id);
       if (turn && turn===this.latest() && !turn.committed) {
-        turn.committed=true; this.queued=turn; this.dispatch();
+        turn.committed=true; this.queued=turn;
+        if(this.settleMs===0)this.dispatch();
+        else {this.settling=true;clearTimeout(this.settleTimer);this.settleTimer=setTimeout(()=>{this.settling=false;this.dispatch();},this.settleMs);}
       }
     } else if (type==="response.created") {
       const run=this.generating;
@@ -206,7 +212,7 @@ class RealtimeHints {
           this.emit(run.turn,"done",run.turn.text);
         }
       }
-      this.dispatch();
+      if(!this.settling)this.dispatch();
     } else if (type==="error" && e.error?.code!=="response_cancel_not_active") {
       const code=String(e.error?.code||"api_error").replace(/[^a-z_0-9]/gi,"").slice(0,48);
       this.fail("Realtime stopped / 即時提示已停止 ("+code+")");
@@ -221,6 +227,7 @@ class RealtimeHints {
     if (this.closed) return;
     this.closed=true; this.ready=false;
     clearTimeout(this.timer);
+    clearTimeout(this.settleTimer);
     try { this.save(this.latest(),"interrupted"); }
     finally {this.reject?.(Error(message)); try {this.ws?.close();} catch {}}
   }

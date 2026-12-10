@@ -12,7 +12,7 @@ class Socket extends EventTarget {
 }
 async function test(){
   const ws=new Socket(),cues=[],saved=[],usage=[];
-  const hints=new RealtimeHints({key:"offline",lang:"zh",resume:"A sample résumé",job:"A sample role",
+  const hints=new RealtimeHints({settleMs:0,key:"offline",lang:"zh",resume:"A sample résumé",job:"A sample role",
     onCue:e=>cues.push(e),onSave:s=>saved.push(s),onUsage:u=>usage.push(u),socketFactory:()=>ws,maxResponses:3});
   const opening=hints.open();
   ws.server("session.created");ws.server("session.updated");await opening;
@@ -59,7 +59,7 @@ async function test(){
 }
 async function mergedSpeechAndLanguage(){
   const ws=new Socket(), cues=[],saved=[];
-  const hints=new RealtimeHints({key:"offline",lang:"zh",resume:"Recorded measurements.",job:"Engineer",
+  const hints=new RealtimeHints({settleMs:0,key:"offline",lang:"zh",resume:"Recorded measurements.",job:"Engineer",
     onCue:e=>cues.push(e),onSave:e=>saved.push(e),socketFactory:()=>ws});
   const opening=hints.open();
   ws.server("session.created");ws.server("session.updated");await opening;
@@ -104,7 +104,7 @@ async function mergedSpeechAndLanguage(){
 }
 async function replayText(chunks,lang) {
   const ws=new Socket(),cues=[],saved=[];
-  const hints=new RealtimeHints({key:"offline",lang,resume:"Synthetic.",job:"Engineer",
+  const hints=new RealtimeHints({settleMs:0,key:"offline",lang,resume:"Synthetic.",job:"Engineer",
     onCue:e=>cues.push(e),onSave:e=>saved.push(e),socketFactory:()=>ws});
   const opening=hints.open();ws.server("session.created");ws.server("session.updated");await opening;
   hints.activity({role:"interviewer",active:true,ms:80});
