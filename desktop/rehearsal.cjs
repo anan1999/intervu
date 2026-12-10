@@ -43,7 +43,10 @@ function folderFor(root,id){
 async function read(root,id){
  const folder=folderFor(root,id);
  const result=JSON.parse(await fs.readFile(path.join(folder,"replay.json"),"utf8"));
- result.turns.forEach((t,i)=>{t.clip=pathToFileURL(path.join(folder,i+".wav")).href;});
+ result.turns.forEach((t,i)=>{
+   const file=result.meeting.kind==="self" ? (/^answer-[a-f0-9-]{36}\.webm$/.test(t.file||"")?t.file:null) : i+".wav";
+   if(file)t.clip=pathToFileURL(path.join(folder,file)).href;
+ });
  return result;
 }
 async function history(root){

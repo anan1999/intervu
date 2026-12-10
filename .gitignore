@@ -12,6 +12,10 @@ __pycache__/
 *.gguf
 *.log
 # Personal resumes dropped beside the application sources
-/*.pdf
-/*.docx
+*.pdf
+*.docx
+*.webm
+replay.json
+draft.json
+rehearsals/
 /private/

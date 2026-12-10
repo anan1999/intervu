@@ -222,7 +222,7 @@ def capture(args, pa, api, recognize, on_ready=None):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["devices","document","live","fixture","probe"])
+    p.add_argument("mode", choices=["devices","document","live","fixture","probe","transcribe"])
     p.add_argument("--path", type=Path)
     p.add_argument("--model", type=Path)
     p.add_argument("--fixture")
@@ -233,6 +233,15 @@ def main():
     args = p.parse_args()
     if args.mode == "document":
         return document(args.path)
+    if args.mode == "transcribe":
+        from faster_whisper.audio import decode_audio
+        pcm = decode_audio(str(args.path), sampling_rate=16000)
+        if not 0 < len(pcm) <= 16000 * 130:
+            raise ValueError("Recording must be between 0 and 130 seconds.")
+        recognize = transcriber(args.model, {"candidate": args.me})
+        recognize("candidate", pcm, 0)
+        emit("clip", durationMs=round(len(pcm) / 16))
+        return
     import pyaudiowpatch as api
     if args.mode == "devices":
         with api.PyAudio() as pa:

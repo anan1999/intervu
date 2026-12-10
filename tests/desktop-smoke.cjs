@@ -1,7 +1,9 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process');
 const exe=path.resolve(process.argv[2]), out=path.resolve(process.argv[3]), profile=fs.mkdtempSync(path.join(os.tmpdir(),'intervu-ui-'));
 const dev=path.basename(exe).toLowerCase()==='electron.exe';
-const child=spawn(exe,[...(dev?[path.resolve('desktop')]:[]),'--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile],{windowsHide:true,stdio:'ignore'});
+const selfTest=process.argv[4]==='self';
+const fakeMic=selfTest?['--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+path.resolve('sample/question.wav')]:[];
+const child=spawn(exe,[...(dev?[path.resolve('desktop')]:[]),...fakeMic,'--headless','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile],{windowsHide:true,stdio:'ignore'});
 const wait=t=>new Promise(r=>setTimeout(r,t));
 let ws;
 async function poll(fn,limit=60000){
@@ -18,6 +20,54 @@ async function poll(fn,limit=60000){
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
  await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(selfTest){
+   const waitUi=(expr)=>poll(async()=>{
+     const error=await ev("document.querySelector('#notice')?.textContent||''");
+     if(error)throw Error(error);
+     return ev(expr);
+   },300000);
+   const set=async(id,value,event='input')=>ev("(()=>{const f=document.getElementById("+JSON.stringify(id)+");f.value="+JSON.stringify(value)+";f.dispatchEvent(new Event("+JSON.stringify(event)+",{bubbles:true}));})()");
+   await set('locale','en','change');
+   if(!await ev("document.querySelector('h1').textContent==='Interview preparation'"))throw Error('English preparation');
+   for(const [section,heading] of [['live','Interview desk'],['setup','AI and devices'],['review','Interview review'],['prep','Interview preparation']]){
+     await click('[data-page='+section+']');
+     await waitUi("document.querySelector('h1')?.textContent==="+JSON.stringify(heading));
+     if(await ev("(()=>{const v=document.querySelector('#view').cloneNode(true);v.querySelectorAll('#loop option:not(:first-child),#mic option:not(:first-child)').forEach(o=>o.remove());return /[\\u3400-\\u9fff]/.test(v.textContent)})()"))throw Error('Untranslated interface copy in '+section);
+   }
+   await set('resume','I validated event pipelines using independent samples. I compared event counts before and after each import.');
+   await set('role','2','change');
+   await click('[data-action=self-begin]');
+   await waitUi("!!document.querySelector('#personal-answer')");
+   await click('[data-action=self-record]');
+   await waitUi("document.querySelector('[data-action=self-record]').textContent==='Stop and transcribe'");
+   await wait(8500);await click('[data-action=self-record]');
+   await waitUi("document.querySelector('#personal-answer').value.length>8");
+   const raw=await ev("document.querySelector('#personal-answer').value");
+   const first='I used a canary queue to check for dropped invoices.';
+   if(!/camera|pipeline|measur|perform/i.test(raw))throw Error('Unexpected fixture transcription: '+raw);
+   await set('personal-answer',first);
+   await click('[data-action=self-confirm]');
+   await waitUi("!!document.querySelector('#view blockquote')");
+   const follow=await ev("document.querySelector('#view h3').textContent");
+   if(!/canary|invoic|queue/i.test(follow)||await ev("document.querySelector('#view blockquote').textContent")!==first)throw Error('Follow-up did not reference the corrected answer: '+follow);
+   await cmd('Page.reload');await waitUi("document.querySelector('[data-action=self-begin]')?.textContent==='Resume practice'");
+   await click('[data-action=self-begin]');await waitUi("!!document.querySelector('#personal-answer')");
+   const second='I compared invoice identifiers on both sides of the queue. I still need to check duplicate identifiers.';
+   await set('personal-answer',second);
+   await click('[data-action=self-confirm]');await waitUi("!!document.querySelector('.coach-quote')");
+   await cmd('Page.reload');await waitUi("document.querySelector('#status')?.textContent==='Ready'");
+   await click('[data-page=review]');await waitUi("!!document.querySelector('.coach-quote')");
+   await waitUi("document.querySelector('audio')?.readyState>=1 && !document.querySelector('audio').error");
+   const receipt=await ev("(async()=>{const h=await window.desk.invoke('history');return window.desk.invoke('get',{id:h[0].id})})()");
+   const c=receipt.meeting.coach;
+   if(receipt.turns.length!==4||receipt.turns[1].text!==first||receipt.turns[1].raw!==raw||receipt.turns[3].text!==second||receipt.turns[3].clip||!receipt.turns[1].clip||![first,...second.match(/[^.]+\./g).map(s=>s.trim())].includes(c.quote)||!receipt.turns.find(t=>t.id===c.turnId&&t.role==='candidate')?.text.includes(c.quote))throw Error('Replay evidence mismatch');
+   await click('[data-jump]');if(!await ev("document.activeElement.id==='turn-"+c.turnId+"' && document.activeElement.querySelector('mark')?.textContent===document.querySelector('.coach-quote').textContent"))throw Error('Coaching jump');
+   await set('locale','zh','change');if(!await ev("document.querySelector('#view').textContent.includes('最值得重練的一句')"))throw Error('Traditional Chinese replay');
+   if(errors.length)throw Error(errors.join(', '));
+   fs.writeFileSync(out,JSON.stringify(receipt,null,2));
+   console.log('Passed: recorded fixture, local ASR, correction, Codex follow-up, typed reply, draft resume, replay, exact coaching quote and zh/en.');
+   await cmd('Page.close');ws.close();return;
+ }
  if(process.argv[4]==='rehearsal'){
    const resume='On a synthetic test board I measured median filter latency from 26.40 ms to 14.80 ms. Median request latency went from 78.20 ms to 71.60 ms. Output agreement measured 96.8% and 96.1%.';
    await ev("const field=document.querySelector('#resume');field.value="+JSON.stringify(resume)+";field.dispatchEvent(new Event('input',{bubbles:true}));const role=document.querySelector('#role');role.value='0';role.dispatchEvent(new Event('change',{bubbles:true}))");

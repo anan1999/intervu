@@ -59,7 +59,7 @@ New-Item -Force -ItemType Directory $payload,$assets | Out-Null
 SyncDir "$build/electron" $payload
 Move-Item -LiteralPath "$payload/electron.exe" -Destination "$payload/Intervu Desk.exe"
 New-Item -ItemType Directory -Force "$assets/app","$assets/sample","$assets/licenses" | Out-Null
-foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','renderer.js','desk.css','index.html')){
+foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','self-practice.cjs','practice-ui.js','i18n.js','renderer.js','desk.css','index.html')){
   Copy-Item -LiteralPath "$root/desktop/$file" -Destination "$assets/app"
 }
 foreach($d in @('core','python','models')){SyncDir "$stage/$d" "$assets/$d"}
@@ -79,7 +79,7 @@ $list="$build/uninstall-$buildId.nsh"
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {'Delete "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 $entries+=@(Get-ChildItem -LiteralPath $payload -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {'RMDir "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 [IO.File]::WriteAllLines($list,[string[]]$entries,[Text.UTF8Encoding]::new($true))
-$out="$dist/Intervu-Desk-0.2.0-win-x64-Setup.exe"
+$out="$dist/Intervu-Desk-0.3.0-win-x64-Setup.exe"
 & "$build/nsis/makensis.exe" /NOCD /V2 ("/DPAYLOAD=.build\"+[IO.Path]::GetFileName($payload)) "/DOUTFILE=.build\Intervu-$buildId.exe" "/DFILELIST=.build\uninstall-$buildId.nsh" 'packaging\desk.nsi'
 if($LASTEXITCODE){throw 'NSIS build failed'}
 Move-Item -Force -LiteralPath "$build/Intervu-$buildId.exe" -Destination $out

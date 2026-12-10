@@ -4,7 +4,7 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 
 ## 安裝與第一次使用
 
-1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載 `Intervu-Desk-0.2.0-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
+1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載 `Intervu-Desk-0.3.0-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
 2. 從開始功能表開啟 **Intervu Desk**。「免模型示範」可以先看操作。要跑真正的翻譯與回答，先到「AI 與裝置」選文字模型。
 3. 在「AI 與裝置」選擇下方任一種文字模型，按「測試模型連線」。
 
@@ -48,3 +48,11 @@ cd intervu
 - `tests/live_audio.py` 透過指定的 WASAPI 輸出與實體麥克風做裝置測試。資料為辨識命中結果與音量；需由真人或獨立可聽的聲源說出指定測試句。
 - [設計與規劃](design-demos/architecture.md) 包含後續架構選項。[原始介面預覽包](intervu-preview.zip) 使用虛構資料，解壓後開啟 `business/index.html`。
 - [第三方元件與授權](THIRD-PARTY.md) · [Apache 2.0](LICENSE)
+
+## 自己作答 / Answer-first practice
+
+在準備資料頁匯入履歷、選職缺，按「開始自己作答」。第一題和追問都可以打字，或用 Windows 預設麥克風錄音（每題最長兩分鐘）。停止錄音後可編輯辨識稿。只有按「確認回答」才會把定稿送給 Codex。回放會標出一句原話，附上重練原因、練習方式及對應錄音。中途離開可從準備頁繼續；右上角可切換繁體中文與 English。
+
+Install the Windows x64 setup from Releases, install the official Codex CLI and run `codex login` with your ChatGPT account. In **Preparation**, import a résumé, choose a role and select **Start answering**. Type or record each answer, edit the transcript and confirm. Codex asks a follow-up based on your confirmed words. Replay highlights one original sentence, explains why to revisit it and links back to the answer. The interface language is saved on this PC.
+
+The opening question uses résumé excerpts and role details. Follow-up and coaching requests use confirmed answers and interview questions. Recordings, unconfirmed drafts and original speech recognition text stay in your Windows user profile. Audio playback is available for answers you recorded.

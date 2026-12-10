@@ -78,6 +78,14 @@ async function stop(){
 }
 async function dispatch(op,p){
   switch(op){
+    case "selfLoad":case "selfBegin":case "selfConfirm":case "selfRecord":case "selfDiscard":{
+      if(active||starting||ending||probe||practicing)throw Error("請先完成目前場次");
+      practicing=true;
+      try{
+        const cfg=config();
+        return await require("./self-practice.cjs").handle(op,p,{root:practiceDir(),request,model:cfg.provider==="codex"?cfg.model:"",audio,modelPath});
+      }finally{practicing=false;}
+    }
     case "config":return publicConfig();
     case "saveConfig":{
       if(active||starting)throw Error("請先結束本場");
@@ -114,7 +122,7 @@ async function dispatch(op,p){
       return receipt;
     }
     case "document":{
-      const {filePaths,canceled}=await dialog.showOpenDialog(win,{properties:["openFile"],filters:[{name:"履歷或職缺",extensions:["pdf","docx","txt","md"]}]});
+      const {filePaths,canceled}=await dialog.showOpenDialog(win,{properties:["openFile"],filters:[{name:p.locale==="en"?"Résumé or job description":"履歷或職缺",extensions:["pdf","docx","txt","md"]}]});
       return canceled?null:(await onceAudio(["document","--path",filePaths[0]],"document")).text;
     }
     case "sample":return JSON.parse(fs.readFileSync(path.join(content,"sample","profile.json"),"utf8"));
@@ -133,17 +141,21 @@ async function dispatch(op,p){
     case "summary":if(active)throw Error("請先保存面試");await applyConfig(config());return request("summary",{meeting:p.id});
     case "export":{
       const {meeting,turns}=await getMeeting(p.id);
+      const en=p.locale==="en";
       const out=await dialog.showSaveDialog(win,{defaultPath:"intervu-"+meeting.id.slice(0,8)+".md",filters:[{name:"Markdown",extensions:["md"]}]});
       if(out.canceled)return false;
       const stamp=n=>new Date(n).toISOString().slice(11,19);
-      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="candidate"?(meeting.kind==="practice"?"模擬應試者":"我"):"面試官")+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(meeting.kind==="practice"&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
-      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+"\n\n## 逐字稿\n\n"+text+"\n\n## 摘要\n\n"+meeting.summary,"utf8");return true;
+      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="candidate"?(meeting.kind==="practice"?(en?"Simulated candidate":"模擬應試者"):(en?"Me":"我")):(en?"Interviewer":"面試官"))+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(meeting.kind==="practice"&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
+      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+(en?"\n\n## Transcript\n\n":"\n\n## 逐字稿\n\n")+text+(en?"\n\n## Summary\n\n":"\n\n## 摘要\n\n")+(en&&meeting.coach?[meeting.coach.quote,meeting.coach.reasonEn,meeting.coach.drillEn].join("\n"):meeting.summary),"utf8");return true;
     }
     default:throw Error("未知操作");
   }
 }
 app.whenReady().then(()=>{
   win=new BrowserWindow({width:1320,height:860,minWidth:660,minHeight:540,title:"Intervu Desk",autoHideMenuBar:true,backgroundColor:"#eef2f5",webPreferences:{preload:path.join(__dirname,"preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  win.webContents.session.setPermissionRequestHandler((contents,permission,respond,details)=>{
+    respond(contents===win.webContents&&permission==="media"&&details.isMainFrame&&details.mediaTypes?.length===1&&details.mediaTypes[0]==="audio");
+  });
   ipcMain.handle("desk",(event,op,p)=>{if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw Error("無效視窗");return dispatch(op,p);});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   win.webContents.on("will-navigate",e=>e.preventDefault());
