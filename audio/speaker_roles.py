@@ -79,7 +79,51 @@ class VoiceMatcher:
                 return "unknown", self.reference(signal).tolist()
         return "unknown", None
 
+    @staticmethod
+    def foreground(pcm):
+        """A second view of the phrase with stationary noise attenuated."""
+        size, hop = 512, 256
+        window = np.sqrt(np.hanning(size+1)[:-1])
+        padded = np.pad(pcm, (hop, hop + (-len(pcm) % hop)))
+        frames = np.lib.stride_tricks.sliding_window_view(padded, size)[::hop]
+        spectrum = np.fft.rfft(frames*window)
+        power = np.abs(spectrum)**2
+        energy = power.sum(axis=1)
+        quiet = energy <= np.percentile(energy, 15)
+        noise = power[quiet].mean(axis=0)
+        gain = np.maximum(.04, 1 - 1.8*noise/np.maximum(power, 1e-12))
+        # A fan's strong low-frequency peaks can survive broadband suppression.
+        # Apply a smooth high-pass only on this corroborating view.
+        freq = np.fft.rfftfreq(size, 1/16000)
+        gain *= freq**2/(freq**2+200**2)
+        blocks = np.fft.irfft(spectrum*gain, n=size)*window
+        result = np.zeros(len(padded))
+        for i, block in enumerate(blocks):
+            result[i*hop:i*hop+size] += block
+        return result[hop:hop+len(pcm)].astype(np.float32)
+
     def role(self, pcm, refs):
+        chosen = self.identify(pcm, refs)
+        if chosen == "unknown" or len(pcm) < 32000:
+            return chosen
+        frames = pcm[:len(pcm)//320*320].reshape(-1, 320)
+        power = np.mean(frames**2, axis=1)
+        floor = np.percentile(power, 10)
+        if floor < .009**2 or floor < .025*np.mean(power):
+            return chosen
+        # An adaptive volume gate can discard a quieter speaker under a fan.
+        # Recheck both ends in the filtered audio before assigning the whole turn.
+        foreground = self.voiced(self.foreground(pcm))
+        if len(foreground) < 16000:
+            return "unknown"
+        other = "interviewer" if chosen == "candidate" else "candidate"
+        contrast = np.asarray(refs[chosen]) - refs[other]
+        for end in (foreground[:16000], foreground[-16000:]):
+            if self.embedding(end) @ contrast < -.10:
+                return "unknown"
+        return chosen
+
+    def identify(self, pcm, refs):
         signal = self.voiced(pcm)
         if len(signal) < 16000:
             return "unknown"
@@ -92,7 +136,7 @@ class VoiceMatcher:
         winner = int(np.argmax(scores[0]))
         other = 1-winner
         margins = scores[:, winner] - scores[:, other]
-        if np.min(margins) < .12:
+        if np.min(margins) < .08:
             return "unknown"
         usual = np.min(margins) >= .20 and np.min(scores[:, winner]) >= .62
         if len(signal) <= 32000:
@@ -108,11 +152,30 @@ class VoiceMatcher:
         # Short phonetic windows can be a weak match even for the right voice.
         # Accept only if both time scales agree throughout and the full phrase
         # independently matches the reference with a clear lead.
-        if (np.min(local_margins) >= .15 and np.median(local_margins) >= .35
+        if (np.min(margins) >= .12 and np.min(local_margins) >= .15 and np.median(local_margins) >= .35
                 and np.max(local_scores[:, other]) < .30):
             whole = self.embedding(signal) @ references.T
             if (whole[winner] >= .72 and whole[winner]-whole[other] >= .40
                     or (whole[winner] >= .58 and np.max(scores[:, other]) < .20
                         and np.min(scores[:, winner]) >= .45)):
                 return role_names[winner]
+        # Do not rescue a clip containing local evidence for the opposite
+        # speaker. Compare the independently filtered phrase to both references.
+        if (np.min(local_margins) >= .06 and np.median(local_margins) >= .20
+                and np.max(local_scores[:, other]) < .28):
+            foreground = self.voiced(self.foreground(pcm))
+            if len(foreground) >= 32000:
+                corroboration = self.embedding(foreground) @ references.T
+                raw = self.embedding(signal) @ references.T
+                if (raw[winner] >= .44 and raw[other] < .17
+                        and corroboration[winner] >= .53
+                        and corroboration[winner]-corroboration[other] >= .37):
+                    return role_names[winner]
+                if raw[winner] >= .46 and corroboration[winner] >= .49:
+                    for start in np.linspace(0, len(foreground)-16000, 4, dtype=int):
+                        pair = self.embedding(foreground[start:start+16000]) @ references.T
+                        if pair[other] >= .23 or pair[winner]-pair[other] < .22:
+                            break
+                    else:
+                        return role_names[winner]
         return "unknown"
