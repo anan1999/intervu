@@ -53,3 +53,19 @@ test("saved offline interviews contain the completed clips in order",async t=>{
   }
   assert.equal((await history(root)).length,4);
 });
+
+test("a new visitor or an unmatched job can try the default demo without setup",async()=>{
+  const vm=require("node:vm"),state={};
+  const ctx=vm.createContext({state,document:{addEventListener(){}},bi:(zh,en)=>en,btn:()=>""});
+  vm.runInContext(await fs.readFile(path.join(__dirname,"../desktop/offline-practice.js"),"utf8"),ctx);
+  for(const job of ["","Receptionist"]){
+    state.job=job;
+    assert.equal(vm.runInContext("practiceTopic()",ctx),"edge");
+    assert.match(vm.runInContext("offlineEntry()",ctx),/Default example · On-device AI performance/);
+  }
+  state.job="firmware engineer";state.offlineTopic="product";
+  assert.equal(vm.runInContext("practiceTopic()",ctx),"product");
+  assert.match(vm.runInContext("offlineEntry()",ctx),/Suggested for you · Embedded software/);
+  state.offlineTopic="auto";
+  assert.equal(vm.runInContext("practiceTopic()",ctx),"embedded");
+});

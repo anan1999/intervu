@@ -46,7 +46,7 @@ function urlImportPanel(id){
 function captureMode(){
  const registered=state.voiceRoles||[];
  const samples=["candidate","interviewer"].map(role=>btn("sample-"+role,(role==="candidate"?bi("錄我的聲音","Sample my voice"):bi("錄面試官聲音","Sample interviewer"))+(registered.includes(role)?" ✓":""))).join(" ");
- return pane(bi("說話者辨識","Speaker routing"),'<label>'+bi("收音方式","Audio mode")+'<select id="shared-mode"><option value="separate">'+bi("遠端通話 · 系統音訊與麥克風","Remote call · separate channels")+'</option><option value="shared" '+(state.shared?"selected":"")+'>'+bi("同室兩人 · 共用麥克風","Two speakers · shared microphone")+'</option></select></label>'+(state.shared?'<p>'+bi("先用面談時的距離，獨自說五秒完整句子。可只錄自己，面談中在對方清楚的發言旁按「確認並記住面試官」。短句或重疊語音可逐段標記。","Speak alone for five seconds at your interview distance. You can sample just yourself, then choose “Confirm and remember interviewer” on a clear turn. Short or overlapping turns can be labeled individually.")+'</p>'+samples:""));
+ return pane(bi("說話者辨識","Speaker routing"),'<label>'+bi("收音方式","Audio mode")+'<select id="shared-mode"><option value="separate">'+bi("遠端通話 · 系統音訊與麥克風","Remote call · separate channels")+'</option><option value="shared" '+(state.shared?"selected":"")+'>'+bi("同室兩人 · 共用麥克風","Two speakers · shared microphone")+'</option></select></label>'+(state.shared?'<p>'+bi("先用面談時的距離，獨自說五秒完整句子。可只錄自己，面談中在對方清楚的發言旁按「確認並記住面試官」。短句或重疊語音可逐段標記。","Speak alone for five seconds at your interview distance. You can sample just yourself, then choose “Confirm and remember interviewer” on a clear turn. Short or overlapping turns can be labeled individually.")+'</p>'+samples+btn("capture-only",bi("試辨兩人的聲音（只開逐字稿）","Test speaker recognition with a local transcript")):""));
 }
 function destination(c,shared){
  const protectedMode=c.grantOnly!==false;
@@ -59,7 +59,7 @@ function prep(){
  const options='<details class="prep-more" data-panel="advanced" '+(state.openPanels?.advanced?"open":"")+'><summary>'+bi("AI 演練與進階工具","AI practice and more tools")+'</summary>'+
    practiceEntry()+quickCardEditor()+pane(T("音檔演練"),btn("rehearse",bi("一鍵 AI 演練","Run AI walkthrough"))+
    btn("fixture",T("用示例音檔測模型"))+btn("preview",T("免模型示範")))+'</details>';
- return '<div class="prep-workspace">'+head(T("面談準備"),bi("第一次使用？可以先用範例資料試跑。準備自己的面試時，填入職缺和履歷，再選「產生練習題」。","First time here? Try the sample profile. To prepare for your own interview, add the job and your résumé, then generate practice questions."))+
+ return '<div class="prep-workspace">'+head(T("面談準備"),bi("手邊沒有麥克風？先聽一場離線示範。想練自己的職缺，再填入職缺和履歷。","No microphone handy? Try an offline demo. Add a job and résumé when you want to practice for your own interview."))+
     offlineEntry()+'<div class="capture-entry">'+btn("capture-only",bi("只開逐字稿","Start transcript only"))+'<span>'+bi("本機收音辨識，免填履歷、免模型設定。","Local transcription using your audio devices. No résumé or provider setup required.")+'</span></div>'+
     '<div class="prepgrid">'+documentEditor("job")+documentEditor("resume")+'</div>'+
     '<label class="session-name">'+T("面談名稱")+' <input id="title" placeholder="'+T("職缺或公司名稱")+'" value="'+esc(state.title)+'"></label>'+
@@ -344,7 +344,7 @@ function realtimeReview(doc){
 function live(){
  const them=state.rows.findLast(t=>t.role==="interviewer");
  const q=state.rows.findLast(t=>t.role==="interviewer"&&(t.question||t.answer));
- const shared=state.shared&&!state.demo&&!state.transcriptOnly;
+ const shared=state.shared&&!state.demo;
  const meters=(shared?["candidate"]:["interviewer","candidate"]).map(k=>'<label class="meterrow">'+(k==="candidate"?T("麥克風"):T("系統音訊"))+' <meter id="'+k+'" min="0" max=".12" value="'+(state.rms[k]||0)+'"></meter></label>').join("");
  const title=shared?bi("共用麥克風","Shared mic"):T("雙音軌輸入");
  const usage=state.usage?'<span>'+bi("本場請求","Requests")+' '+esc(state.usage.requests)+' · '+esc(state.usage.tokens)+' tokens</span>':"";
@@ -480,7 +480,7 @@ async function start(demo,transcriptOnly=false){
  state.sessionProfile=Object.freeze({resume:transcriptOnly?"":state.resume,job:transcriptOnly?"":state.job,cards:transcriptOnly?[]:availableCards().map(c=>({...c}))});
  state.rows=[];state.usage=null;state.latestQuestionTurn=0;state.textSequence=0;state.speaking={};state.partial=null;state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
  resetReadingFollow();state.realtimeCue=null;state.readingCue=null;state.cueHistory=[];state.awaitingRealtimeStart=true;
- try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),...state.sessionProfile,mic:state.mic,loop:state.loop,them:transcriptOnly?"auto":state.them,me:transcriptOnly?"auto":state.me,shared:transcriptOnly?false:!!state.shared,demo,transcriptOnly});}
+ try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),...state.sessionProfile,mic:state.mic,loop:state.loop,them:transcriptOnly?"auto":state.them,me:transcriptOnly?"auto":state.me,shared:!!state.shared,demo,transcriptOnly});}
  catch(error){state.sessionProfile=null;clearReviewAudio();throw error;}
  finally{state.awaitingRealtimeStart=false;}
  if(state.realtimeCue?.meeting!==state.active){state.realtimeCue=null;state.readingCue=null;}

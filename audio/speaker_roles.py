@@ -32,7 +32,16 @@ class VoiceMatcher:
         if not size:
             return pcm[:0]
         frames = pcm[:size * 320].reshape(-1, 320)
-        return frames[np.mean(frames ** 2, axis=1) > .003 ** 2].ravel()
+        power = np.mean(frames ** 2, axis=1)
+        active = power > .003 ** 2
+        if not np.any(active):
+            return pcm[:0]
+        # A steady fan or noise floor can exceed the volume gate for an entire
+        # recording. Check only active frames so silence around it cannot pass.
+        low, high = np.percentile(power[active], [10, 90])
+        if high < 1.6 * low:
+            return pcm[:0]
+        return frames[active].ravel()
 
     def enroll(self, pcm):
         signal = self.voiced(pcm)

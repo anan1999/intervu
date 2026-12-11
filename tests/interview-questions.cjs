@@ -75,3 +75,26 @@ test("an introduction followed by two technical questions dispatches each once",
    assert.ok(!delivered[2].contextPending);
  } finally { gate.close(); }
 });
+test("bilingual edge ML interview dispatches a spoken hypothetical and ignores reported scenarios",t=>{
+ const sent=[];
+ const gate=new InterviewQuestions(q=>sent.push(q));
+ t.after(()=>gate.close());
+ const turns=[
+   ["interviewer","請說明你做過的裝置端推論。"],
+   ["candidate","I deployed the model on a phone."],
+   ["interviewer","Which latency metric did you track"],
+   ["candidate","I measured p95 on that phone."],
+   ["interviewer","Right, go on."],
+   ["interviewer","And what if it overheats"],
+   ["candidate","I would measure thermal throttling."],
+   ["interviewer","Our team discussed what if scenarios."],
+   ["interviewer","那在低階手機上要怎麼驗證"],
+ ];
+ turns.forEach(([role,text],i)=>{
+   gate.segment({role,text,turn:i+1,ms:i*3000,endMs:i*3000+1000});
+   gate.flush();
+ });
+ assert.deepEqual(sent.map(q=>q.turn),[1,3,6,9]);
+ assert.equal(sent[2].contextCutoffMs,16000);
+ assert.equal(intent("What if"),"unfinished");
+});

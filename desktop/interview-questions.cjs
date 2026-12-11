@@ -35,6 +35,8 @@ function intent(text) {
     // an English imperative ("先談一個例子 Describe a time ...").
     const s=raw.trim().replace(/^actually\s+/iu,"").replace(/^(?:請問|请问|(?:我們|我们)?(?:先|再)[談谈](?:一[個个])?(?:例子|經驗|经验)|[換换][個个]角度)\s*(?=[a-z])/iu,"");
     if (/^(?:(?:i|we) (?:know|understand|explained|discussed|learned)|我(?:們|们)?(?:知道|了解|討論|讨论|確認了|确认了|學會|学会)|這是我們|这是我们|取決於|取决于)/iu.test(s)) continue;
+    // A complete hypothetical can be a standalone follow-up without a question mark.
+    if (/^(?:(?:and|but) +)?what if +(?:the|a|an|your|our|this|that|it|they|we|you|there) +\S+/iu.test(s)) return "question";
     // Speech recognition can omit the question mark in a direct subject
     // question ("Who approved ...?"), including after a Chinese lead-in.
     if(/^(?:[\p{Script=Han}\s]*\s)?(?:who|what)\s+(?:[a-z]+(?:ed|es)|owns|runs|led|took|made|went|won|gave|has)\b/iu.test(s))return "question";

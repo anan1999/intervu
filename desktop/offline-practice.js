@@ -5,28 +5,30 @@ const practiceTracks=[
   ["data","資料工程","Data engineering",/data engineer|data pipeline|data quality|\betl\b|\bwarehouse\b|資料工程|資料管線|資料品質/ig],
   ["product","產品管理","Product management",/product manager|product management|product owner|roadmap|產品經理|產品管理|產品規劃/ig]
 ];
-function practiceTopic(){
-  if(state.offlineTopic&&state.offlineTopic!=="auto")return state.offlineTopic;
+function suggestedTrack(){
   const fromJob=[state.job,state.title].filter(Boolean).join(" ");
   const text=fromJob||state.resume||"";
-  if(!text.trim())return "edge";
   const ranked=practiceTracks.map(([id,,,pattern])=>({id,count:(text.match(pattern)||[]).length})).sort((a,b)=>b.count-a.count);
   return ranked[0].count?ranked[0].id:null;
 }
+function practiceTopic(){
+  return practiceTracks.find(([id])=>id===state.offlineTopic)?.[0]||suggestedTrack()||"edge";
+}
 function offlineEntry(){
-  const choice=practiceTopic(),track=practiceTracks.find(([key])=>key===choice);
-  return '<section class="pane offline-entry"><div><h2>'+bi("先試一場面試","Try an interview")+'</h2><p>'+
-    bi("兩個合成聲音示範 8 輪提問和追問，可聽完再回放。免帳號、麥克風與履歷。","Hear two voices work through eight questions and follow-ups, then replay. No account, microphone or résumé required.")+'</p></div>'+
-    '<div class="tools"><label>'+bi("演練主題","Practice topic")+'<select id="offline-topic"><option value="auto">'+bi("依準備資料選擇","Match my preparation")+
-    (track?" · "+bi(track[1],track[2]):"")+'</option>'+practiceTracks.map(([key,zh,en])=>'<option value="'+key+'" '+(state.offlineTopic===key?'selected':'')+'>'+bi(zh,en)+'</option>').join("")+
-    '</select></label>'+btn("offline-start",bi("播放離線演練","Start guided practice"),true)+'</div>'+
-    (!choice?'<p>'+bi("目前的資料未對應到內建主題，請選一個方向。","Choose a practice topic for this job.")+'</p>':"")+'</section>';
+  const suggested=suggestedTrack();
+  const track=practiceTracks.find(([id])=>id===(suggested||"edge"));
+  const automatic=(suggested?bi("依資料推薦","Suggested for you"):bi("預設範例","Default example"))+" · "+bi(track[1],track[2]);
+  return '<section class="pane offline-entry"><div><h2>'+bi("先聽一場面試示範","Listen to a sample interview")+'</h2><p>'+
+    bi("免麥克風、帳號和履歷。聽兩個合成聲音示範 8 輪問答，可隨時暫停或結束，回放已聽完的段落。","No microphone, account or résumé needed. Hear two synthetic voices in eight rounds. Pause any time, or finish to review the clips you heard.")+'</p></div>'+
+    '<div class="tools"><label>'+bi("示範主題","Demo topic")+'<select id="offline-topic"><option value="auto">'+automatic+'</option>'+
+    practiceTracks.map(([key,zh,en])=>'<option value="'+key+'" '+(state.offlineTopic===key?'selected':'')+'>'+bi(zh,en)+'</option>').join("")+
+    '</select></label>'+btn("offline-start",bi("播放面試示範","Play sample interview"),true)+'</div></section>';
 }
 document.addEventListener("change",e=>{if(e.target.id==="offline-topic"){state.offlineTopic=e.target.value;render();}});
 let offlinePlayer=null;
 async function startOffline(){
   if(state.active||offlinePlayer)throw Error(bi("請先結束目前場次","Finish the current session first."));
-  const topic=practiceTopic();if(!topic)throw Error(bi("請選擇演練主題","Choose a practice topic."));
+  const topic=practiceTopic();
   const manifest=await call("offlineBegin",{topic,locale:deskLocale()});
   const run={manifest,slot:0,audio:null,stopping:false,write:Promise.resolve(),origin:performance.now()};
   resetReadingFollow();offlinePlayer=run;

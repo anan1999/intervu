@@ -13,6 +13,16 @@ def clip(name):
 matcher = VoiceMatcher(sys.argv[1])
 mine = matcher.enroll(clip("01-a"))
 assert matcher.compare_with_me(clip("03-a"), mine) == ("candidate", None)
+noise = np.random.default_rng(41).normal(0, .025, 64000).astype(np.float32)
+hum = (.04 * np.sin(2*np.pi*160*np.arange(64000)/16000)).astype(np.float32)
+for stationary in [noise, np.pad(hum, (16000, 16000))]:
+    try:
+        matcher.enroll(stationary)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Stationary noise accepted as a speaker reference")
+    assert matcher.compare_with_me(stationary, mine) == ("unknown", None)
 for uncertain in [np.zeros(40000, np.float32), clip("03-q")[:8000], np.r_[clip("03-q"), clip("03-a")]]:
     assert matcher.compare_with_me(uncertain, mine) == ("unknown", None)
 role, proposal = matcher.compare_with_me(clip("03-q"), mine)
