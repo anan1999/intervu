@@ -9,6 +9,10 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   res.writeHead(200,{'Content-Type':'text/event-stream'});
   const content=user.content.includes('2.5')?'量測耗時 25 毫秒。':
    user.content.includes('1,200')?'共 1200 個樣本。':
+   user.content.includes('from 80 ms to 40 ms')?'延遲從 40 毫秒變為 80 毫秒。':
+   user.content.includes('from 90 ms to 45 ms')?'延遲從 90 毫秒變為 45 毫秒。':
+   user.content.includes('15 percent')?'延遲為 15 毫秒。':
+   user.content.includes('35 percent')?'比率為百分之 35。':
    user.content.includes('BAD_EN')?'This is an untranslated sentence.':
    user.content.includes('BAD_NOTE')?'The second hearing says「請再說一次」。':'合成譯文。';
   res.end('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
@@ -41,11 +45,13 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   const retried=(await request('get',{meeting})).turns[0];
   assert.equal(retried.translation,'合成譯文。');assert.equal(retried.translationStatus,'completed');
   const numeric=await request('start',{title:'Synthetic translation validation',resume:'Synthetic',job:'Synthetic',realtime:true});
-  for(const [i,text,status] of [[0,'The delay was 2.5 milliseconds.','failed'],[1,'We used 1,200 samples.','completed'],[2,'BAD_EN','failed'],[3,'BAD_NOTE','failed']]){
+  for(const [i,text,status] of [[0,'The delay was 2.5 milliseconds.','failed'],[1,'We used 1,200 samples.','completed'],[2,'BAD_EN','failed'],[3,'BAD_NOTE','failed'],
+    [4,'Latency went from 80 ms to 40 ms.','failed'],[5,'Latency went from 90 ms to 45 ms.','completed'],
+    [6,'The error rate was 15 percent.','failed'],[7,'The error rate was 35 percent.','completed']]){
    const turn=await request('segment',{meeting:numeric,role:'candidate',lang:'en',ms:i*500,text});
    await wait(()=>events.some(e=>e.turn===turn&&(e.evt==='translation'||e.evt==='translationUnavailable')));
    const row=(await request('get',{meeting:numeric})).turns.find(t=>t.id===turn);
-   assert.equal(row.translationStatus,status);if(status==='failed')assert.equal(row.translation,'');
+   assert.equal(row.translationStatus,status,text);if(status==='failed')assert.equal(row.translation,'');
   }
   await request('finish',{meeting:numeric});
 

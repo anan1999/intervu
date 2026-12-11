@@ -169,6 +169,10 @@ def main():
                 assert answer["text"].startswith("I can't") and scope in answer["text"].split(",")[0],answer
             server.selected_fragments={"sourceIds":[],"next":"none"}
             for query,profile in [("Where did you store the invoices?",archive+" I stored the invoices on an encrypted drive."),
+                                  ("Who approved the release?","The release manager approved the budget."),
+                                  ("Where did you store the invoices?","I stored the receipts in the box for invoices."),
+                                  ("How many test clips were in the validation set?","The validation set contains test clips recorded at 60 fps."),
+                                  ("How many test clips were in the validation set?","The validation set contains 60 cameras and several test clips."),
                                   ("在測試環境，Where did you store the invoices?",archive),
                                   ("不是在總部，Where did you store the invoices?",archive),
                                   ("Where did you store the backup invoices?",archive)]:
@@ -212,7 +216,8 @@ def main():
             core.call("segment",meeting=live,ms=500,endMs=700,role="candidate",lang="en",text="FUTURE_SENTINEL")
             core.call("segment",meeting=live,ms=20,endMs=650,role="candidate",lang="en",text="OVERLAP_SENTINEL")
             core.call("segment",meeting=live,ms=80,endMs=195,role="candidate",lang="en",text="NEXT_ANSWER_SENTINEL")
-            tid=core.call("segment",meeting=live,ms=10,endMs=200,role="interviewer",lang="en",text=question)
+            raw_question="WITHDRAWN_SENTINEL. Actually, "+question
+            tid=core.call("segment",meeting=live,ms=10,endMs=200,role="interviewer",lang="en",text=raw_question)
             core.call("segment",meeting=live,ms=0,endMs=5,role="candidate",lang="en",text="EARLY_SENTINEL")
             state=dict(meeting=live,questionId=tid,revision=1,attempt=1,turn=tid,ms=10,end=200,text=question,sourceTurns=[tid])
             assert core.call("questionState",**state,status="queued")
@@ -225,7 +230,8 @@ def main():
             assert core.call("cueVisible",**first,ms=180) is False
             assert core.call("cueVisible",**first,ms=370)
             assert core.call("cueVisible",**first,ms=415) is False
-            assert "EARLY_SENTINEL" in server.dialogues[-1] and all(s not in server.dialogues[-1] for s in ["FUTURE_SENTINEL","OVERLAP_SENTINEL","NEXT_ANSWER_SENTINEL"])
+            assert "EARLY_SENTINEL" in server.dialogues[-1] and all(s not in server.dialogues[-1] for s in ["FUTURE_SENTINEL","OVERLAP_SENTINEL","NEXT_ANSWER_SENTINEL","WITHDRAWN_SENTINEL"])
+            assert server.last_question==question
             assert all(e.get("questionId")==tid and e.get("revision")==1 and e.get("attempt")==1 for e in core.events if e.get("meeting")==live and e.get("evt") in ["answerStart","answer"])
             pending_text="What did you use it for?"
             pending_id=core.call("segment",meeting=live,ms=720,endMs=810,role="interviewer",lang="en",text=pending_text)
@@ -239,6 +245,7 @@ def main():
             saved=core.call("get",meeting=live)
             revision=saved["questions"][0]
             qrow=next(t for t in saved["turns"] if t["id"]==tid)
+            assert qrow["text"]==raw_question and revision["text"]==question
             assert revision["firstVisibleMs"]==370 and revision["status"]=="completed" and revision["answer"]==qrow["answer"]
             assert revision["sources"]==qrow["sources"] and revision["sources"]
         finally:

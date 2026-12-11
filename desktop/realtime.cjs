@@ -199,7 +199,10 @@ class RealtimeHints {
     this.armIdle(run,this.timeouts.ackMs);
     run.totalTimer=setTimeout(()=>this.expire(run),this.timeouts.totalMs);
     run.totalTimer.unref?.();
+    // A replaced clip can leak the withdrawn words through either the audio or the transcript.
+    const useFinalText=turn.question?.manualEdited||turn.question?.mixedCorrection;
     const previous = this.candidates.filter(c=>c.ms<=turn.ms&&c.endMs<=(turn.question?.contextCutoffMs??turn.question?.end??turn.ms)&&
+      !(useFinalText&&c.role==="interviewer"&&c.endMs>=turn.ms)&&
       (c.role==="candidate"||turn.question?.replacedThrough===undefined||
        c.ms<turn.question.replacedFrom||c.ms>turn.question.replacedThrough))
       .sort((a,b)=>a.ms-b.ms).slice(-10);
@@ -212,7 +215,7 @@ class RealtimeHints {
     if(turn.question){
       response.conversation="none";
       const from=Math.max(turn.ms-prefixMs-100,(turn.question.replacedThrough??-Infinity)+1);
-      response.input=this.audioItems.filter(a=>!turn.question.manualEdited&&!turn.question.mixedCorrection&&a.start>=from && a.start<turn.question.end)
+      response.input=this.audioItems.filter(a=>!useFinalText&&a.start>=from && a.start<turn.question.end)
         .map(a=>({type:"item_reference",id:a.id}));
       response.input.push({type:"message",role:"user",content:[{type:"input_text",text:turn.question.text}]});
     }

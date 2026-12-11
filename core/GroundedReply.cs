@@ -126,8 +126,8 @@ internal static class GroundedReply
         if(!form.Success||!Regex.IsMatch(q,@"^[a-z0-9 -]+$")||Regex.IsMatch(q,@"\b(and|or|not|if|would|could|should|might|why|they|their|this|that|those|it|better|worst|best)\b"))return null;
         var keys=Terms(q);
         if(keys.Count==0)return null;
-        var count=Regex.Match(q,@"^how many (?:[a-z-]+ )*(?<unit>[a-z-]+) (?:were|are) (?:in|on) (?:the |your )?(?<group>[a-z -]+)$");
-        var countKeys=count.Success?Terms(count.Groups["group"].Value+" "+count.Groups["unit"].Value):null;
+        var count=Regex.Match(q,@"^how many (?<items>[a-z-]+(?: [a-z-]+)*) (?:were|are) (?:in|on) (?:the |your )?(?<group>[a-z -]+)$");
+        var where=Regex.Match(q,@"^where did you (?<action>[a-z]+) (?<object>[a-z -]+)$");
         // A speech recognizer can split a compound noun. Permit a near-identical
         // compound only when neither separate word occurs anywhere in the CV,
         // the consonants agree, and independent question terms remain to anchor it.
@@ -150,8 +150,18 @@ internal static class GroundedReply
             if(spoken.Length is <8 or >300 || Han.IsMatch(spoken))continue;
             var words=Terms(spoken);
             var fullMatch=keys.IsSubsetOf(words);
-            if(!fullMatch&&(countKeys==null || !countKeys.IsSubsetOf(words) ||
-                !Regex.IsMatch(spoken,@"^(?:the |our |my )?"+Regex.Escape(count.Groups["group"].Value)+@" (?:contains?|contained|includes?|included|had|has|holds?|held|consists? of|consisted of)\s+\d",RegexOptions.IgnoreCase)))continue;
+            if(!fullMatch&&!count.Success)continue;
+            if(form.Value=="how many"){
+                if(!count.Success)continue;
+                // Bind the number to the counted noun, including the collection it belongs to.
+                var quantity=Regex.Match(spoken,@"^(?:the |our |my )?"+Regex.Escape(count.Groups["group"].Value)+
+                    @" (?:contains?|contained|includes?|included|had|has|holds?|held|consists? of|consisted of) [0-9]+(?:,[0-9]{3})* (?<items>[a-z-]+(?: [a-z-]+){0,4})[.]?$",RegexOptions.IgnoreCase);
+                if(!quantity.Success)continue;
+                var requested=count.Groups["items"].Value;
+                var measured=quantity.Groups["items"].Value.ToLowerInvariant();
+                if(measured.Split(' ')[^1]!=requested.Split(' ')[^1] || Regex.IsMatch(measured,@"\b(and|or|with|of|per|each|in|for|plus)\b"))continue;
+                fullMatch=measured==requested;
+            }
             if(++matchingSentences>1)return null;
             // Verify matching against the complete original sentence, including
             // qualifiers; a fragment from a heading, abbreviation or decimal cannot qualify.
@@ -164,7 +174,12 @@ internal static class GroundedReply
                 if(keys.Count==1 && !Regex.IsMatch(spoken,@"^(?:my |the |our )?"+Regex.Escape(q.Split(' ')[^1])+@" (?:is|was) ",RegexOptions.IgnoreCase))continue;
                 if(Regex.IsMatch(q,@"\b(?:you|your)\b")&&!Regex.IsMatch(spoken,@"^(?:I|we|my|our)\b",RegexOptions.IgnoreCase))continue;
                 if(form.Value=="how did"&&!Regex.IsMatch(spoken,@"\b(using|by|with|through|via)\b",RegexOptions.IgnoreCase))continue;
-                if(form.Value=="where did"&&!Regex.IsMatch(spoken,@"\b(in|on|at|under|inside)\b",RegexOptions.IgnoreCase))continue;
+                if(form.Value=="who"&&!spoken.TrimEnd('.').EndsWith(" "+q[4..],StringComparison.OrdinalIgnoreCase))continue;
+                if(form.Value=="where did"){
+                    if(!where.Success)continue;
+                    var location=Regex.Match(spoken,@"^(?:I|we) (?<action>[a-z]+) "+Regex.Escape(where.Groups["object"].Value)+@" (?:in|on|at|under|inside)\b",RegexOptions.IgnoreCase);
+                    if(!location.Success||!Terms(location.Groups["action"].Value).SetEquals(Terms(where.Groups["action"].Value)))continue;
+                }
                 if(form.Value is "how many" or "how much" && !Regex.IsMatch(spoken,@"\d"))continue;
             }
             found=new(span.Start,span.Quote.Length,span.Quote,spoken);

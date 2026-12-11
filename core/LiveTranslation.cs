@@ -19,10 +19,24 @@ internal static class LiveTranslation
         return LCMapStringEx("zh-TW",traditionalChinese,value,-1,destination,destination.Capacity,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)>0?
             destination.ToString():value;
     }
-    static string[] Numbers(string text)=>Regex.Matches(text.Normalize(NormalizationForm.FormKC),@"(?<![0-9])[-−+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
-        .Select(m=>m.Value.Replace(",","").Replace('−','-'))
-        .Select(x=>decimal.TryParse(x,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)?n.ToString("G29",CultureInfo.InvariantCulture):x)
-        .OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+    // Preserve the speaker's measurement order and distinguish common interview units
+    // across languages, including percentages written before the number in Mandarin.
+    static readonly Regex Quantity=new(@"(?<![0-9])(?<percent>百分之\s*)?(?<number>[-−+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)(?:\s*(?<unit>個百分點|个百分点|百分點|百分点|%|毫秒|秒鐘?|percentage points?(?![a-z])|per\s?cent(?![a-z])|(?:milliseconds?|ms|seconds?|s)(?![a-z])))?",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static IEnumerable<(string Value,string Unit)> Numbers(string text)
+    {
+        foreach(Match m in Quantity.Matches(text.Normalize(NormalizationForm.FormKC))){
+            var raw=m.Groups["number"].Value.Replace(",","").Replace('−','-');
+            var value=decimal.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)?n.ToString("G29",CultureInfo.InvariantCulture):raw;
+            var unit=m.Groups["unit"].Value.ToLowerInvariant() switch {
+                "毫秒" or "milliseconds" or "millisecond" or "ms"=>"ms",
+                "秒" or "秒鐘" or "second" or "seconds" or "s"=>"s",
+                "%" or "percent" or "per cent"=>"%",
+                ""=>m.Groups["percent"].Success?"%":"",
+                _=>"pp"
+            };
+            yield return (value,unit);
+        }
+    }
     static readonly Regex Commentary=new(@"(?:\b(?:second hearing|ASR hypothesis|translation note|translator.s note|here.s the translation)\b|(?:^|\n)\s*(?:note|explanation|translation|翻譯|說明|譯註|备注|備註)\s*[:：]|第二(?:種|次)辨識)",RegexOptions.IgnoreCase);
     // A complete English clause before or after Mandarin can be translated separately.
     // Short embedded names/acronyms stay in their original sentence for context.
@@ -61,7 +75,7 @@ internal static class LiveTranslation
         if(string.IsNullOrWhiteSpace(result) || Commentary.IsMatch(result) || result.Contains('`') ||
             (toEnglish ? Han.IsMatch(result)||!EnglishWord.IsMatch(result) : !Han.IsMatch(result)))
             throw new InvalidDataException("Translation did not match the requested language or format.");
-        var numbers=Numbers(input);
+        var numbers=Numbers(input).ToArray();
         if(numbers.Length>0 && !numbers.SequenceEqual(Numbers(result)))
             throw new InvalidDataException("Translation changed a numeric value.");
         if(!toEnglish && (

@@ -32,3 +32,25 @@ test("only one response to a complete, attributed question after a correction",a
  gate.flush();assert.equal(sent.length,1);
  gate.close();h.close();
 });
+
+test("a mid-clip correction sends only the final ask and keeps the candidate's interrupted answer",t=>{
+ const sent=[];
+ const h=new RealtimeHints({verifiedTurns:true,resume:"Synthetic",lang:"en",onCue(){}});
+ h.ws={send:s=>sent.push(JSON.parse(s)),close(){}};h.ready=true;
+ const gate=new InterviewQuestions(q=>h.confirmed(q));
+ t.after(()=>{gate.close();h.close();});
+ h.candidate({role:"candidate",ms:50,endMs:350,text:"I was describing the test setup."});
+ const text="Where did you save the logs? 我改問延遲。 Actually, who approved";
+ h.handle({type:"input_audio_buffer.speech_started",item_id:"mixed",audio_start_ms:400});
+ h.handle({type:"input_audio_buffer.committed",item_id:"mixed"});
+ h.candidate({role:"interviewer",ms:400,endMs:700,text});
+ gate.segment({role:"interviewer",ms:400,endMs:700,text,turn:2});
+ gate.segment({role:"interviewer",ms:720,endMs:900,text:"the release",turn:3});
+ gate.flush();
+ assert.equal(sent.length,1);
+ const {input,instructions}=sent[0].response;
+ assert.deepEqual(input.map(x=>x.type),["message"]);
+ assert.equal(input[0].content[0].text,"Actually, who approved the release");
+ assert.ok(instructions.includes("I was describing the test setup."));
+ assert.doesNotMatch(instructions,/save the logs/);
+});

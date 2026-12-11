@@ -53,7 +53,10 @@ async Task Suggest(LanguageModel model,string id,long turn,string question,strin
         if(reply==null){await answerSlots.WaitAsync(ct);entered=true;turns=store.Turns(id);}
         var cutoff=tracked?.End??turns.Single(t=>t.Id==turn).EndMs;
         var onset=tracked?.Ms??turns.Single(t=>t.Id==turn).Ms;
-        var recent=turns.Where(t=>t.EndMs<=cutoff && (t.Role!="candidate" || t.Ms<=onset)).TakeLast(10).ToList();
+        // The question already carries the finalized wording. Raw source clips can
+        // include abandoned questions or words the user corrected before sending.
+        var questionTurns=tracked?.SourceTurns.ToHashSet();
+        var recent=turns.Where(t=>t.EndMs<=cutoff && t.Ms<=onset && !(questionTurns?.Contains(t.Id)??false)).TakeLast(10).ToList();
         var preceding=recent.LastOrDefault(t=>t.Id!=turn && t.Ms<=onset);
         var lastCandidate=preceding?.Role=="candidate" && onset-preceding.EndMs<30000 ? preceding.Text : "";
         var context=string.Join("\n",recent.Select(t=>$"{t.Role}: {t.Text}"));

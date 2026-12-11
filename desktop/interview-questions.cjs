@@ -1,6 +1,6 @@
 "use strict";
 const clean = text => text.trim().replace(/[，,。.!！?？…\s]+$/u,"");
-const correction = /(?:我改問|我改问|換個問題|换个问题|我其實是問|i meant to ask|actually[,，]?\s*(?:i meant|my question|what|how)|let me rephrase)/iu;
+const correction = /我改[問问]|換個問題|换个问题|我其實是問|我其实是问|\b(?:i meant to ask|let me rephrase|actually[,，]?\s*(?=(?:i meant|my question|what|how|who|where|when|which|why)\b))/giu;
 function refersToAnswer(text){
   return /\b(?:it|them|these|those|that(?!\s+(?:the|you|i|we|they)\b)|this|what you (?:said|mentioned)|you just (?:said|mentioned)|how so|elaborate on)\b|(?:剛才|刚才|剛剛|刚刚|方才|你(?:提到|說的|说的)|那(?:個|个|項|项|點|点|些)|這(?:個|个|項|项|點|点|些)|這樣|这样|它)|^(?:why|how so|why not|為什麼|为什么|怎麼說|怎么说)[?.？。\s]*$/iu.test(text);
 }
@@ -10,7 +10,7 @@ function intent(text) {
   if (/^(?:嗯+|喔+|好[的啊]?|了解|對|是的|謝謝|ok(?:ay)?|thanks|got it|right|sure|uh huh)$/iu.test(phrase)) return "other";
   const clauses=phrase.split(/[,，。;；!！?？\n]+/u);
   for (const raw of clauses) {
-    const s=raw.trim();
+    const s=raw.trim().replace(/^actually\s+/iu,"");
     if (/^(?:(?:i|we) (?:know|understand|explained|discussed|learned)|我(?:們|们)?(?:知道|了解|討論|讨论|確認了|确认了|學會|学会)|這是我們|这是我们|取決於|取决于)/iu.test(s)) continue;
     // Speech recognition can omit the question mark in a direct subject
     // question ("Who approved ...?"), including after a Chinese lead-in.
@@ -91,7 +91,7 @@ class InterviewQuestions {
       return;
     }
     clearTimeout(this.timer);
-    const change=row.text.search(correction);
+    const change=Array.from(row.text.matchAll(correction)).at(-1)?.index??-1;
     // ASR may deliver multiple final transcripts in a burst. Use recorded
     // silence, rather than the wall-clock interval between these callbacks.
     const gap=this.pending?row.ms-this.pending.end:Infinity;
@@ -105,8 +105,9 @@ class InterviewQuestions {
     // Keep lineage for replay, but give the replacement its own audio range.
     const revised=change>=0&&prior;
     this.pending={text:joined.slice(-4000),ms:revised?row.ms:prior?.ms??row.ms,end:row.endMs??row.ms,turn:row.turn,
-      ...(revised?{replacedFrom:prior.replacedFrom??prior.ms,replacedThrough:prior.end,mixedCorrection:change>0}:prior?.replacedThrough!==undefined?
-        {replacedFrom:prior.replacedFrom,replacedThrough:prior.replacedThrough,mixedCorrection:prior.mixedCorrection}:{}),
+      ...(revised?{replacedFrom:prior.replacedFrom??prior.ms,replacedThrough:prior.end}:prior?.replacedThrough!==undefined?
+        {replacedFrom:prior.replacedFrom,replacedThrough:prior.replacedThrough}:{}),
+      mixedCorrection:change>=0?change>0:!!prior?.mixedCorrection,
       questionId:prior?.questionId??row.turn,revision:(prior?.revision??1)+(change>=0&&prior?1:0),
       sourceTurns:[...(prior?.sourceTurns??[]),row.turn]};
     this.schedule();
