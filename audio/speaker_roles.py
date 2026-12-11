@@ -102,6 +102,22 @@ class VoiceMatcher:
             result[i*hop:i*hop+size] += block
         return result[hop:hop+len(pcm)].astype(np.float32)
 
+    def panel_turn(self, pcm, candidate, interviewers):
+        """Return a shared interviewer role. New voices need explicit human confirmation."""
+        if not interviewers:
+            return self.compare_with_me(pcm, candidate)
+        votes = [self.role(pcm, {"candidate": candidate, "interviewer": voice})
+                 for voice in interviewers]
+        if all(vote == "candidate" for vote in votes):
+            return "candidate", None
+        if votes.count("interviewer") == 1 and "candidate" not in votes:
+            return "interviewer", None
+        if len(interviewers) < 4 and all(vote == "unknown" for vote in votes):
+            _, proposal = self.compare_with_me(pcm, candidate)
+            if proposal is not None and all(np.dot(proposal, v) < .45 for v in interviewers):
+                return "unknown", proposal
+        return "unknown", None
+
     def role(self, pcm, refs):
         chosen = self.identify(pcm, refs)
         if chosen == "unknown" or len(pcm) < 32000:

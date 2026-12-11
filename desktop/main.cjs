@@ -154,7 +154,7 @@ async function start(p){
     id=await request("start",{transcriptOnly,resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,title:p.title,realtime:!!stream,desktopQuestions:true});
     active=id;hints=stream;
     const cards=Array.isArray(p.cards)&&!transcriptOnly?p.cards.slice(0,50).filter(c=>typeof c?.quote==="string"&&c.quote.length<=240&&p.resume.includes(c.quote)&&typeof c.question==="string"&&c.question.length<=250):[];
-    liveScreen={id,seq:0,events:new Map(),profile:{resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,cards},shared,demo:!!p.demo,transcriptOnly};
+    liveScreen={id,seq:0,events:new Map(),profile:{resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,cards},shared,panel:shared&&p.panel===true,demo:!!p.demo,transcriptOnly};
     captureOrigin=null;
     playback=new PlaybackIntervals();
     if(connectionError)send({evt:"warning",meeting:id,message:connectionError+" · 逐字稿將繼續記錄，可從問題重試 / Transcript remains active; retry from the question."});
@@ -162,6 +162,7 @@ async function start(p){
     args.push("--model",modelPath,"--them",shared?"auto":p.demo?"en":p.them,"--me",shared?"auto":p.demo?"zh":p.me);
     if(stream)args.push("--realtime");
     if(shared)args.push("--shared");
+    if(shared&&p.panel===true)args.push("--panel");
     const report=e=>send({evt:"warning",meeting:id,message:e.message});
     const session=new QuestionSession({meeting:id,request,onError:report,dispatch:async(q,manual)=>{
       if(id!==active||ending)throw Error("Interview is closing.");
@@ -199,6 +200,8 @@ async function start(p){
     };
     let writes=Promise.resolve();
     const proposals=new Map(), proposalTurns=new Map();
+    let registeredInterviewers=voices.interviewer?1:0;
+    const maxInterviewers=p.panel===true?4:1;
     const run=audio(args,v=>{
       if(id!==active)return;
       if(v.type==="voiceProposal"){
@@ -239,9 +242,9 @@ async function start(p){
     capture=run.child;
     capture.confirmVoice=turn=>{
       const vector=proposalTurns.get(turn);
-      if(!vector||run.child.stdin.destroyed||run.child.stdin.writableEnded)return false;
+      if(registeredInterviewers>=maxInterviewers||!vector||run.child.stdin.destroyed||run.child.stdin.writableEnded)return false;
       run.child.stdin.write(JSON.stringify({confirmInterviewer:vector})+"\n");
-      proposalTurns.clear();return true;
+      registeredInterviewers++;proposalTurns.clear();return true;
     };
     capture.completion=run.done.catch(e=>{stream?.close();report(e);}).finally(async()=>{
       await writes;

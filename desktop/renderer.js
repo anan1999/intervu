@@ -46,7 +46,7 @@ function urlImportPanel(id){
 function captureMode(){
  const registered=state.voiceRoles||[];
  const samples=["candidate","interviewer"].map(role=>btn("sample-"+role,(role==="candidate"?bi("錄我的聲音","Sample my voice"):bi("錄面試官聲音","Sample interviewer"))+(registered.includes(role)?" ✓":""))).join(" ");
- return pane(bi("說話者辨識","Speaker routing"),'<label>'+bi("收音方式","Audio mode")+'<select id="shared-mode"><option value="separate">'+bi("遠端通話 · 系統音訊與麥克風","Remote call · separate channels")+'</option><option value="shared" '+(state.shared?"selected":"")+'>'+bi("同室兩人 · 共用麥克風","Two speakers · shared microphone")+'</option></select></label>'+(state.shared?'<p>'+bi("先用面談時的距離，獨自說五秒完整句子。可只錄自己，面談中在對方清楚的發言旁按「確認並記住面試官」。短句或重疊語音可逐段標記。","Speak alone for five seconds at your interview distance. You can sample just yourself, then choose “Confirm and remember interviewer” on a clear turn. Short or overlapping turns can be labeled individually.")+'</p>'+samples+btn("capture-only",bi("試辨兩人的聲音（只開逐字稿）","Test speaker recognition with a local transcript")):""));
+ return pane(bi("說話者辨識","Speaker routing"),'<label>'+bi("收音方式","Audio mode")+'<select id="shared-mode"><option value="separate">'+bi("遠端通話 · 系統音訊與麥克風","Remote call · separate channels")+'</option><option value="shared" '+(state.shared&&!state.panel?"selected":"")+'>'+bi("同室兩人 · 共用麥克風","Two speakers · shared microphone")+'</option><option value="panel" '+(state.shared&&state.panel?"selected":"")+'>'+bi("同室多位面試官 · 共用麥克風","Panel interview · shared microphone")+'</option></select></label>'+(state.shared?'<p>'+bi("先用面談時的距離，獨自說五秒完整句子。可只錄自己，面談中在對方清楚的發言旁按「確認並記住面試官」。短句或重疊語音可逐段標記。","Speak alone for five seconds at your interview distance. You can sample just yourself, then choose “Confirm and remember interviewer” on a clear turn. Short or overlapping turns can be labeled individually.")+'</p>'+(state.panel?'<p>'+bi("每位面試官單獨說完後，各確認一次。最多四位，共用「面試官」欄。","Confirm each interviewer on a clear solo turn. Up to four share the Interviewer column.")+'</p>':"")+samples+btn("capture-only",bi("測試說話者辨識（只開逐字稿）","Test speaker recognition with a local transcript")):""));
 }
 function destination(c,shared){
  const protectedMode=c.grantOnly!==false;
@@ -480,7 +480,7 @@ async function start(demo,transcriptOnly=false){
  state.sessionProfile=Object.freeze({resume:transcriptOnly?"":state.resume,job:transcriptOnly?"":state.job,cards:transcriptOnly?[]:availableCards().map(c=>({...c}))});
  state.rows=[];state.usage=null;state.latestQuestionTurn=0;state.textSequence=0;state.speaking={};state.partial=null;state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
  resetReadingFollow();state.realtimeCue=null;state.readingCue=null;state.cueHistory=[];state.awaitingRealtimeStart=true;
- try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),...state.sessionProfile,mic:state.mic,loop:state.loop,them:transcriptOnly?"auto":state.them,me:transcriptOnly?"auto":state.me,shared:!!state.shared,demo,transcriptOnly});}
+ try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),...state.sessionProfile,mic:state.mic,loop:state.loop,them:transcriptOnly?"auto":state.them,me:transcriptOnly?"auto":state.me,shared:!!state.shared,panel:!!state.shared&&!!state.panel,demo,transcriptOnly});}
  catch(error){state.sessionProfile=null;clearReviewAudio();throw error;}
  finally{state.awaitingRealtimeStart=false;}
  if(state.realtimeCue?.meeting!==state.active){state.realtimeCue=null;state.readingCue=null;}
@@ -492,7 +492,7 @@ document.addEventListener("toggle",e=>{
  if(panel&&e.target.isConnected){state.openPanels??={};state.openPanels[panel]=e.target.open;}
 },true);
 document.addEventListener("change",e=>{
- if(e.target.id==="shared-mode"){state.shared=e.target.value==="shared";render();return;}
+ if(e.target.id==="shared-mode"){state.shared=e.target.value!=="separate";state.panel=e.target.value==="panel";render();return;}
  if(e.target.id==="mic")state.voiceRoles=[];
  if(e.target.id==="cue-size"&&cueSizes.includes(e.target.value)){
    localStorage.setItem("desk-cue-size",e.target.value);document.body.dataset.cueSize=e.target.value;return;
@@ -701,7 +701,7 @@ render();
    if(snapshot?.id&&!state.active){
      state.sessionProfile=Object.freeze(snapshot.profile);state.active=snapshot.id;
      state.windowHidden=snapshot.windowHidden;
-     state.shared=snapshot.shared;state.demo=snapshot.demo;state.transcriptOnly=snapshot.transcriptOnly;state.reference=!!snapshot.reference;
+     state.shared=snapshot.shared;state.panel=!!snapshot.panel;state.demo=snapshot.demo;state.transcriptOnly=snapshot.transcriptOnly;state.reference=!!snapshot.reference;
      state.textSequence=0;state.cueHistory=[];resetReadingFollow();
      for(const e of snapshot.events)receiveDeskEvent(e);
      state.page="live";status(bi("已接回面試","Interview restored"));

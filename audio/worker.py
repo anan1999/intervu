@@ -452,8 +452,11 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
     if args.mic < 0:
         args.mic = pa.get_host_api_info_by_type(api.paWASAPI)["defaultInputDevice"]
     stop = threading.Event()
+    panel = bool(shared and getattr(args, "panel", False))
+    panel_voices = (shared[1]["interviewer"],) if panel and "interviewer" in shared[1] else ()
     # EOF also stops acquisition when the desktop exits.
     def wait_stop():
+        nonlocal panel_voices
         try:
             while True:
                 line = sys.stdin.readline()
@@ -461,7 +464,11 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
                     break
                 command = json.loads(line)
                 if "confirmInterviewer" in command:
-                    shared[1].setdefault("interviewer", command["confirmInterviewer"])
+                    if panel:
+                        if len(panel_voices) < 4:
+                            panel_voices += (command["confirmInterviewer"],)
+                    else:
+                        shared[1].setdefault("interviewer", command["confirmInterviewer"])
         finally:
             stop.set()
     threading.Thread(target=wait_stop, daemon=True).start()
@@ -525,12 +532,15 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
                 if shared:
                     _, pcm, ms, alternative, *meta = item
                     matcher, refs = shared
-                    if "interviewer" in refs:
+                    proposal = None
+                    if panel:
+                        role, proposal = matcher.panel_turn(pcm, refs["candidate"], panel_voices)
+                    elif "interviewer" in refs:
                         role = matcher.role(pcm, refs)
                     else:
                         role, proposal = matcher.compare_with_me(pcm, refs["candidate"])
-                        if proposal is not None:
-                            emit("voiceProposal", ms=ms, vector=proposal)
+                    if proposal is not None:
+                        emit("voiceProposal", ms=ms, vector=proposal)
                     if role=="unknown":
                         emit("reviewAudio",role=role,ms=ms,rate=16000,
                              pcm=base64.b64encode((np.clip(pcm,-1,1)*32767).astype("<i2").tobytes()).decode("ascii"))
@@ -679,6 +689,7 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["devices","document","live","fixture","probe","transcribe","voiceSample"])
+    p.add_argument("--panel", action="store_true")
     p.add_argument("--shared", action="store_true")
     p.add_argument("--path", type=Path)
     p.add_argument("--model", type=Path)
