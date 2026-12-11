@@ -40,6 +40,22 @@ class VoiceMatcher:
             raise ValueError("需要至少兩秒清晰語音，請重錄 / Record at least two seconds of clear speech.")
         return self.embedding(signal).tolist()
 
+    def compare_with_me(self, pcm, mine):
+        """Only propose a reference from sustained, consistent, distinct speech."""
+        signal = self.voiced(pcm)
+        if len(signal) < 16000:
+            return "unknown", None
+        windows = np.linspace(0, len(signal)-16000, 1 + int(np.ceil((len(signal)-16000)/8000)), dtype=int)
+        vectors = np.array([self.embedding(signal[i:i+16000]) for i in windows])
+        scores = vectors @ mine
+        if min(scores) >= .67:
+            return "candidate", None
+        if len(signal) >= 32000 and max(scores) < .45:
+            reference = self.embedding(signal)
+            if min(vectors @ reference) >= .60:
+                return "unknown", reference.tolist()
+        return "unknown", None
+
     def role(self, pcm, refs):
         signal = self.voiced(pcm)
         if len(signal) < 16000:

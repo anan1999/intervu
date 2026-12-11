@@ -454,8 +454,16 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
     stop = threading.Event()
     # EOF also stops acquisition when the desktop exits.
     def wait_stop():
-        sys.stdin.readline()
-        stop.set()
+        try:
+            while True:
+                line = sys.stdin.readline()
+                if not isinstance(line, str) or not line.strip() or not shared:
+                    break
+                command = json.loads(line)
+                if "confirmInterviewer" in command:
+                    shared[1].setdefault("interviewer", command["confirmInterviewer"])
+        finally:
+            stop.set()
     threading.Thread(target=wait_stop, daemon=True).start()
     origin = time.monotonic()
     streams, segments = [], {}
@@ -517,7 +525,12 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
                 if shared:
                     _, pcm, ms, alternative, *meta = item
                     matcher, refs = shared
-                    role = matcher.role(pcm, refs)
+                    if "interviewer" in refs:
+                        role = matcher.role(pcm, refs)
+                    else:
+                        role, proposal = matcher.compare_with_me(pcm, refs["candidate"])
+                        if proposal is not None:
+                            emit("voiceProposal", ms=ms, vector=proposal)
                     if role=="unknown":
                         emit("reviewAudio",role=role,ms=ms,rate=16000,
                              pcm=base64.b64encode((np.clip(pcm,-1,1)*32767).astype("<i2").tobytes()).decode("ascii"))

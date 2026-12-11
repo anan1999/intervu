@@ -46,7 +46,7 @@ function priorTurns(){
 function historyLine(t){
  const question=t.liveQuestion,failed=["failed","interrupted"].includes(question?.status);
  const controls=state.active&&!state.offlineRun&&(t.role==="unknown"?
-   btn("assign-candidate-"+t.id,bi("這是我","This is me"))+" "+btn("assign-interviewer-"+t.id,bi("這是面試官","This is the interviewer")):
+   btn("assign-candidate-"+t.id,bi("這是我","This is me"))+" "+(t.voiceConfirmable&&!state.voiceConfirmed?btn("assign-remember-"+t.id,bi("確認並記住面試官","Confirm and remember interviewer")):btn("assign-interviewer-"+t.id,bi("這是面試官","This is the interviewer"))):
    !state.transcriptOnly&&t.role==="interviewer"&&(failed||(!question&&!t.question))?btn("answer-now-"+t.id,failed?bi("重試這題","Retry this question"):bi("用這段話產生提示","Get a hint for this turn")):"");
  const clarify=state.active&&!state.offlineRun&&!state.transcriptOnly&&t.role==="interviewer"&&!question&&!t.question?
    '<details><summary>'+bi("修正問題文字","Edit question")+'</summary><textarea data-question-edit="'+t.id+'" maxlength="4000" aria-label="'+bi("送給 AI 的問題","Question for AI")+'">'+esc(t.editedQuestion??t.text)+'</textarea>'+
@@ -84,7 +84,7 @@ function syncHistory(saved){
    if(el.parentNode!==log){
      const at=log.children[lane.count];log.insertBefore(el,at||null);
    }
-   const stamp=[deskLocale(),state.active,!!row.question,row.text,row.translation,row.translationError,row.answer,row.savedCue?.text,row.liveQuestion?.status,row.role];
+   const stamp=[deskLocale(),state.active,!!row.question,row.text,row.translation,row.translationError,row.answer,row.savedCue?.text,row.liveQuestion?.status,row.role,row.voiceConfirmable,state.voiceConfirmed];
    if(!row.historyStamp||stamp.some((v,i)=>v!==row.historyStamp[i])){
      const open=el.querySelector("details")?.open;
      let body=el.querySelector(".turn-body");

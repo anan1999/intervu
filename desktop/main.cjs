@@ -119,8 +119,8 @@ async function start(p){
     const transcriptOnly=p.transcriptOnly===true;
     const cfg=transcriptOnly?{}:config();
     const shared=p.shared===true&&!p.demo;
-    if(shared&&(!voices.candidate||!voices.interviewer||voiceMic!==Number(p.mic)))
-      throw Error("請用目前的麥克風分別錄製雙方的聲音 / Sample both speakers with the selected microphone.");
+    if(shared&&(!voices.candidate||voiceMic!==Number(p.mic)))
+      throw Error("請先用目前的麥克風錄自己的聲音 / Sample your voice with the selected microphone.");
     if(!transcriptOnly&&![p.resume,p.job].every(s=>typeof s==="string"&&s.trim().length&&s.length<=100000))
       throw Error("Add a résumé and job description / 請填入履歷和職缺，各限十萬字元");
     if(!transcriptOnly)await applyConfig(cfg);
@@ -198,8 +198,13 @@ async function start(p){
         throw Error("請查看此題的送出狀態 / Check this question’s delivery status.");
     };
     let writes=Promise.resolve();
+    const proposals=new Map(), proposalTurns=new Map();
     const run=audio(args,v=>{
       if(id!==active)return;
+      if(v.type==="voiceProposal"){
+        if(proposals.size>=32)proposals.delete(proposals.keys().next().value);
+        proposals.set(v.ms,v.vector);return;
+      }
       if(v.type==="ready"&&!p.demo)captureOrigin=performance.now()-(v.ms||0);
       v=playback.classify(v,captureOrigin===null?v.ms:performance.now()-captureOrigin);
       if(v.type==="pcm"){stream?.audio(v);return;}
@@ -219,6 +224,11 @@ async function start(p){
         stream?.candidate(v);
         writes=writes.then(async()=>{
           const turn=await request("segment",{meeting:id,...v});
+          if(v.role==="unknown"&&proposals.has(v.ms)){
+            if(proposalTurns.size>=32)proposalTurns.delete(proposalTurns.keys().next().value);
+            proposalTurns.set(turn,proposals.get(v.ms));proposals.delete(v.ms);
+            send({evt:"voiceConfirmable",meeting:id,turn});
+          }
           if(!transcriptOnly)questions.segment({...v,turn,shared});
         }).catch(report);
       }
@@ -227,6 +237,12 @@ async function start(p){
     if(shared)run.child.stdin.write(JSON.stringify(voices)+"\n");
     voices={};voiceMic=null;
     capture=run.child;
+    capture.confirmVoice=turn=>{
+      const vector=proposalTurns.get(turn);
+      if(!vector||run.child.stdin.destroyed||run.child.stdin.writableEnded)return false;
+      run.child.stdin.write(JSON.stringify({confirmInterviewer:vector})+"\n");
+      proposalTurns.clear();return true;
+    };
     capture.completion=run.done.catch(e=>{stream?.close();report(e);}).finally(async()=>{
       await writes;
       questions.flush();
@@ -347,7 +363,9 @@ async function dispatch(op,p){
     }
     case "assignSpeaker":
       if(!active||ending||active!==p.meeting)throw Error("Interview no longer active.");
-      return request("assignSpeaker",{meeting:active,turn:p.turn,speaker:p.speaker});
+      const sessionCapture=capture;
+      await request("assignSpeaker",{meeting:active,turn:p.turn,speaker:p.speaker});
+      return p.learn===true&&p.speaker==="interviewer"&&capture===sessionCapture&&!!capture?.confirmVoice(p.turn);
     case "answerNow":
       if(!active||ending||active!==p.meeting||!manualQuestion)throw Error("Interview no longer active.");
       await manualQuestion(p.turn,p.edited);return true;

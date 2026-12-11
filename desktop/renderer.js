@@ -46,7 +46,7 @@ function urlImportPanel(id){
 function captureMode(){
  const registered=state.voiceRoles||[];
  const samples=["candidate","interviewer"].map(role=>btn("sample-"+role,(role==="candidate"?bi("錄我的聲音","Sample my voice"):bi("錄面試官聲音","Sample interviewer"))+(registered.includes(role)?" ✓":""))).join(" ");
- return pane(bi("說話者辨識","Speaker routing"),'<label>'+bi("收音方式","Audio mode")+'<select id="shared-mode"><option value="separate">'+bi("遠端通話 · 系統音訊與麥克風","Remote call · separate channels")+'</option><option value="shared" '+(state.shared?"selected":"")+'>'+bi("同室兩人 · 共用麥克風","Two speakers · shared microphone")+'</option></select></label>'+(state.shared?'<p>'+bi("雙方各按一次錄音，看到提示後獨自說話五秒。聲音特徵只用於本場；辨認不清的發言會標記待確認。","Sample each speaker separately. Speak alone for five seconds when prompted. Voice references last one session. Ambiguous segments remain unassigned.")+'</p>'+samples:""));
+ return pane(bi("說話者辨識","Speaker routing"),'<label>'+bi("收音方式","Audio mode")+'<select id="shared-mode"><option value="separate">'+bi("遠端通話 · 系統音訊與麥克風","Remote call · separate channels")+'</option><option value="shared" '+(state.shared?"selected":"")+'>'+bi("同室兩人 · 共用麥克風","Two speakers · shared microphone")+'</option></select></label>'+(state.shared?'<p>'+bi("先用面談時的距離，獨自說五秒完整句子。可只錄自己，面談中在對方清楚的發言旁按「確認並記住面試官」。短句或重疊語音可逐段標記。","Speak alone for five seconds at your interview distance. You can sample just yourself, then choose “Confirm and remember interviewer” on a clear turn. Short or overlapping turns can be labeled individually.")+'</p>'+samples:""));
 }
 function destination(c,shared){
  const protectedMode=c.grantOnly!==false;
@@ -484,7 +484,7 @@ async function start(demo,transcriptOnly=false){
  catch(error){state.sessionProfile=null;clearReviewAudio();throw error;}
  finally{state.awaitingRealtimeStart=false;}
  if(state.realtimeCue?.meeting!==state.active){state.realtimeCue=null;state.readingCue=null;}
- state.voiceRoles=[];await page("live");
+ state.voiceRoles=[];state.voiceConfirmed=false;await page("live");
 }
 document.addEventListener("input",e=>{if(["url-resume","url-job"].includes(e.target.id))state[e.target.id]=e.target.value;if(e.target.dataset.importDraft){const draft=state.importDrafts?.[e.target.dataset.importDraft];if(draft)draft.text=e.target.value;}if(["resume","job","title","mic","loop","them","me"].includes(e.target.id))state[e.target.id]=e.target.value;if(e.target.id==="job"){state.role="";$("role").value="";state.customJob=state.job;}});
 document.addEventListener("toggle",e=>{
@@ -535,7 +535,7 @@ document.addEventListener("click",async e=>{
  else if(a==="capture-only"){await start(false,true);}
  else if(a.startsWith("retry-submit-")){await retryAction(a);}
  else if(a.startsWith("self-")){await selfAction(a);}
- else if(a.startsWith("assign-")){const [,speaker,id]=a.split("-");await call("assignSpeaker",{meeting:state.active,turn:Number(id),speaker});}
+ else if(a.startsWith("assign-")){const [,speaker,id]=a.split("-");const learn=speaker==="remember";const learned=await call("assignSpeaker",{meeting:state.active,turn:Number(id),speaker:learn?"interviewer":speaker,learn});if(learn){if(learned)state.voiceConfirmed=true;status(learned?bi("本場已記住面試官聲音","Interviewer voice saved for this session"):bi("已標記這段，請用較新的清楚發言確認聲音","Turn labeled. Confirm a recent clear turn to remember the voice."));render();}}
  else if(a.startsWith("answer-now-")){await call("answerNow",{meeting:state.active,turn:Number(a.slice(11))});}
  else if(a.startsWith("clarify-turn-")){
    const turn=Number(a.slice(13)),row=state.rows.find(r=>r.id===turn);
@@ -662,6 +662,7 @@ function receiveDeskEvent(e){
  if(e.evt==="probe"){note(e.message);return;}
  if(e.evt==="coreLost"){if(state.offlineRun)return;clearReviewAudio();state.active="";state.sessionProfile=null;status(T("場次服務已停止"));note(T("可到回顧頁重新讀取已保存資料"));render();return;}
  if(e.evt==="warning"){note([state.notice,e.message].filter(Boolean).slice(-2).join("\n").slice(-550));return;}
+ if(e.evt==="voiceConfirmable"&&e.meeting===state.active){const row=state.rows.find(t=>t.id===e.turn);if(row){row.voiceConfirmable=true;render();}return;}
  if(e.evt==="audio"&&e.type==="reviewAudio"){reviewAudio(e);return;}
  if(e.evt==="audio"&&e.type==="speechActivity"){
   if(e.meeting&&e.meeting!==state.active)return;
