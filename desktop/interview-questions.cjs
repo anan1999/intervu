@@ -38,6 +38,8 @@ function intent(text) {
     // Speech recognition can omit the question mark in a direct subject
     // question ("Who approved ...?"), including after a Chinese lead-in.
     if(/^(?:[\p{Script=Han}\s]*\s)?(?:who|what)\s+(?:[a-z]+(?:ed|es)|owns|runs|led|took|made|went|won|gave|has)\b/iu.test(s))return "question";
+    if (/^(?:please\s+)?(?:tell (?:me|us) (?:a (?:little|bit) )?about\b|introduce yourself\b|explain\s+\w)/iu.test(s) ||
+        /^(?:請|请)(?:你|您)?(?:先)?(?:做(?:個|个)?|來(?:個|个)?|来(?:個|个)?)?自我(?:介紹|介绍)/u.test(s)) return "question";
     if (/^(?:(?:is|was|does|did|would|can|could|has|are|were)\s+(?:the|that|this|those|it|your|there)\b|(?:please\s+)?(?:give (?:us |me )?(?:a specific|an?) example|describe|compare|elaborate)\b)/iu.test(s))return "question";
     if (/(?:^|\b)(?:how|why|what|which|where|when|who)\s+(?:did|do|does|would|will|is|are|was|were|can|could|have|should|many|much|about|else)\b|\b(?:can|could|would|did|do|have|will|are)\s+you\b|^(?:why|how so|why not|what else)$|\b(?:walk me through|tell me about|give (?:me |us )?an example|please (?:explain|describe|compare)|describe (?:your|the)|explain (?:how|the))\b/iu.test(s)) return "question";
     if (/(?:怎麼|怎么|如何|為什麼|为什么|為何|多少|幾個|几次|什麼|什么|哪個|哪些|是否|能否|可否|有沒有|有没有|請(?:你|您)?(?:舉例|举例|說明|说明|描述|分享|比較|比较|介紹|介绍)|[嗎吗呢]$)/u.test(s)) return "question";

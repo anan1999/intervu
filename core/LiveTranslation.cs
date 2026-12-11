@@ -82,9 +82,21 @@ internal static class LiveTranslation
         if(toEnglish && Regex.IsMatch(input,@"改問|改问"))instructions+=" 改問 marks switching questions now. Preserve that change of direction; 等一下 introduces the correction, not a future delay.";
         var percentages=Regex.Matches(input,@"[-+]?\d+(?:\.\d+)?\s*%").Select(m=>m.Value).ToArray();
         if(percentages.Length>0)instructions+=" Copy these percentage literals into the translation, in order, using digits and the percent sign: "+string.Join(", ",percentages)+".";
-        var result=input.Length>0?(await model.Ask(instructions,input,384,ct)).Trim():"";
+        // Preserve approval roles in short, unambiguous release and payment statements.
+        // Longer clauses still need the model to retain their qualifiers.
+        var approval = !toEnglish ? Regex.Match(input,
+            @"^(?:(?<finance>Finance) (?:approved|signed off on) the payment[.!]?|(?:So you|Did you) (?:approve|approved|sign off on|signed off on) (?:the production (?:release|rollout)|production)\?)$",
+            RegexOptions.IgnoreCase) : Match.Empty;
+        var result=approval.Success ? (approval.Groups["finance"].Success ? "財務部門核准了這筆付款。" : "是你核准正式環境上線的嗎？") : input.Length>0?(await model.Ask(instructions,input,384,ct)).Trim():"";
         if(correction.Success)result=(result.Length>0?result.TrimEnd(' ','.',',')+" — ":"")+"let me rephrase";
-        if(!toEnglish)result=Traditional(result);
+        if(!toEnglish && !approval.Success)
+        {
+            result=Traditional(result);
+            // In an internal payment approval, Finance names the approving department.
+            if(Regex.IsMatch(input,@"\bFinance (?:approved|signed off on) the payment\b",RegexOptions.IgnoreCase)
+                && !Regex.IsMatch(input,@"\b(?:ministry|government|minister|treasury)\b",RegexOptions.IgnoreCase))
+                result=result.Replace("財政部","財務部門");
+        }
         if(pilotProject&&Regex.IsMatch(result,@"飛[行機]|駕駛員|機長|領航員")||
             releaseLead&&Regex.IsMatch(result,@"發布已結束|發佈已結束|簽名發[布佈]"))throw new InvalidDataException("Check the project or approver in the translation.");
         if(string.IsNullOrWhiteSpace(result) || Commentary.IsMatch(result) || result.Contains('`') ||

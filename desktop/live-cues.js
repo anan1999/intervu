@@ -47,7 +47,7 @@ function historyLine(t){
  const question=t.liveQuestion,failed=["failed","interrupted"].includes(question?.status);
  const controls=state.active&&!state.offlineRun&&(t.role==="unknown"?
    btn("assign-candidate-"+t.id,bi("這是我","This is me"))+" "+btn("assign-interviewer-"+t.id,bi("這是面試官","This is the interviewer")):
-   !state.transcriptOnly&&t.role==="interviewer"&&(failed||(!question&&!t.question))?btn("answer-now-"+t.id,failed?bi("重試這題","Retry this question"):bi("回答這段","Answer this turn")):"");
+   !state.transcriptOnly&&t.role==="interviewer"&&(failed||(!question&&!t.question))?btn("answer-now-"+t.id,failed?bi("重試這題","Retry this question"):bi("用這段話產生提示","Get a hint for this turn")):"");
  const clarify=state.active&&!state.offlineRun&&!state.transcriptOnly&&t.role==="interviewer"&&!question&&!t.question?
    '<details><summary>'+bi("修正問題文字","Edit question")+'</summary><textarea data-question-edit="'+t.id+'" maxlength="4000" aria-label="'+bi("送給 AI 的問題","Question for AI")+'">'+esc(t.editedQuestion??t.text)+'</textarea>'+
    btn("clarify-turn-"+t.id,bi("用修正後的問題回答","Answer edited question"))+'</details>':"";

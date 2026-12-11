@@ -7,7 +7,8 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   const [system,user]=JSON.parse(raw).messages;
   if(!recovering&&user.content.includes('SLOW') || slowAnswers&&!system.content.startsWith('Translate'))return;
   res.writeHead(200,{'Content-Type':'text/event-stream'});
-  const content=user.content.includes('2.5')?'量測耗時 25 毫秒。':
+  const content=user.content.includes('recommended the payment')?'我建議付款。財政部核准了這筆付款。':
+   user.content.includes('2.5')?'量測耗時 25 毫秒。':
    user.content.includes('1,200')?'共 1200 個樣本。':
    user.content.includes('from 80 ms to 40 ms')?'延遲從 40 毫秒變為 80 毫秒。':
    user.content.includes('from 90 ms to 45 ms')?'延遲從 90 毫秒變為 45 毫秒。':
@@ -55,11 +56,14 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
     [6,'The error rate was 15 percent.','failed'],[7,'The error rate was 35 percent.','completed'],
     [8,'I used the same inputs per run.','failed'],[9,'I used the same samples for each run.','completed'],
     [10,'I wore the same shoes for each run.','completed'],[11,'Operations approved the pilot.','completed'],
-    [12,'The release lead signed off on the pilot.','failed'],[13,'She is a licensed pilot.','completed']]){
+    [12,'The release lead signed off on the pilot.','failed'],[13,'She is a licensed pilot.','completed'],[14,'Finance approved the payment.','completed'],[15,'先確認一下，So you signed off on production?','completed'],[16,'I recommended the payment. Finance approved the payment.','completed']]){
    const turn=await request('segment',{meeting:numeric,role:'candidate',lang:'en',ms:i*500,text});
    await wait(()=>events.some(e=>e.turn===turn&&(e.evt==='translation'||e.evt==='translationUnavailable')));
    const row=(await request('get',{meeting:numeric})).turns.find(t=>t.id===turn);
    assert.equal(row.translationStatus,status,text);if(status==='failed')assert.equal(row.translation,'');
+   if(i===14)assert.equal(row.translation,'財務部門核准了這筆付款。');
+   if(i===15)assert.equal(row.translation,'先確認一下，是你核准正式環境上線的嗎？');
+   if(i===16)assert.match(row.translation,/財務部門/);
    if(i===9)assert.match(row.translation,/每輪測試/);
    if(i===10)assert.match(row.translation,/跑步/);
    if(i===11)assert.match(row.translation,/試行/);

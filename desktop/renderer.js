@@ -25,7 +25,7 @@ function jobPicker(){
 }
 function documentEditor(id){
  const job=id==="job",label=job?T("目標職缺"):T("我的履歷");
- const hint=job?bi("貼上職務名稱、主要工作與必備技能，或選用職務範本。","Paste a job title, responsibilities and required skills, or select a template."):bi("貼上經歷或匯入履歷檔。","Paste your experience or import a résumé file.");
+ const hint=job?bi("貼上職務名稱、主要工作與必備技能，或選用職務範本。","Paste a job title, responsibilities and required skills, or select a template."):bi("先貼上經歷、匯入履歷檔，或貼上公開履歷網址。","Paste your experience, import a résumé file, or enter a public résumé URL.");
  return '<section class="pane document-editor"><div class="editor-head"><h2>'+label+'</h2>'+btn("import-"+id,bi("匯入檔案","Import file"))+'</div>'+
    (job?jobPicker():"")+'<textarea id="'+id+'" maxlength="100000" placeholder="'+hint+'" aria-label="'+label+'">'+esc(state[id])+'</textarea>'+urlImportPanel(id)+'</section>';
 }
@@ -59,7 +59,7 @@ function prep(){
  const options='<details class="prep-more" data-panel="advanced" '+(state.openPanels?.advanced?"open":"")+'><summary>'+bi("AI 演練與進階工具","AI practice and more tools")+'</summary>'+
    practiceEntry()+quickCardEditor()+pane(T("音檔演練"),btn("rehearse",bi("一鍵 AI 演練","Run AI walkthrough"))+
    btn("fixture",T("用示例音檔測模型"))+btn("preview",T("免模型示範")))+'</details>';
- return '<div class="prep-workspace">'+head(T("面談準備"),bi("選擇如何開始面談。","Choose how to start."))+
+ return '<div class="prep-workspace">'+head(T("面談準備"),bi("第一次使用？可以先用範例資料試跑。準備自己的面試時，填入職缺和履歷，再選「產生練習題」。","First time here? Try the sample profile. To prepare for your own interview, add the job and your résumé, then generate practice questions."))+
     offlineEntry()+'<div class="capture-entry">'+btn("capture-only",bi("只開逐字稿","Start transcript only"))+'<span>'+bi("本機收音辨識，免填履歷、免模型設定。","Local transcription using your audio devices. No résumé or provider setup required.")+'</span></div>'+
     '<div class="prepgrid">'+documentEditor("job")+documentEditor("resume")+'</div>'+
     '<label class="session-name">'+T("面談名稱")+' <input id="title" placeholder="'+T("職缺或公司名稱")+'" value="'+esc(state.title)+'"></label>'+

@@ -5,7 +5,7 @@ const {intent,InterviewQuestions}=require("../desktop/interview-questions.cjs");
 const {RealtimeHints}=require("../desktop/realtime.cjs");
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 test("asks, indirect speech and unfinished questions across languages",()=>{
- for(const text of ["你怎麼確認 frame order 一致？","請舉例","Walk me through the baseline.","How did you measure it","Why?","兩次各是多少。","等一下我改問 Who approved the release","Who owns the migration"])
+ for(const text of ["Tell us about yourself.","Tell me a little about yourself.","Explain your approach to quantization.","請自我介紹。","你怎麼確認 frame order 一致？","請舉例","Walk me through the baseline.","How did you measure it","Why?","兩次各是多少。","等一下我改問 Who approved the release","Who owns the migration"])
    assert.equal(intent(text),"question",text);
  for(const text of ["I know how you did it.","我知道怎麼做。","嗯？","這是我們確認資料的方法。","We used the same clips."])
    assert.equal(intent(text),"other",text);
@@ -55,4 +55,23 @@ test("a mid-clip correction sends only the final ask and keeps the candidate's i
  assert.equal(input[0].content[0].text,"Actually, who approved the release");
  assert.ok(instructions.includes("I was describing the test setup."));
  assert.doesNotMatch(instructions,/save the logs/);
+});
+test("an introduction followed by two technical questions dispatches each once",()=>{
+ const delivered=[];
+ const gate=new InterviewQuestions(q=>delivered.push(q));
+ const add=(role,text,turn)=>{
+   gate.segment({role,text,turn,ms:turn*2000,endMs:turn*2000+900});
+   gate.flush();
+ };
+ try {
+   add("interviewer","請自我介紹。",1);
+   add("candidate","I work on edge inference.",2);
+   add("interviewer","Explain your approach to quantization.",3);
+   add("candidate","I compare against a baseline.",4);
+   add("interviewer","Right, go on.",5);
+   add("interviewer","How did you verify that?",6);
+   assert.deepEqual(delivered.map(q=>q.turn),[1,3,6]);
+   assert.equal(delivered[2].contextCutoffMs,12900);
+   assert.ok(!delivered[2].contextPending);
+ } finally { gate.close(); }
 });
