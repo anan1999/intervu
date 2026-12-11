@@ -106,17 +106,46 @@ class VoiceMatcher:
         """Return a shared interviewer role. New voices need explicit human confirmation."""
         if not interviewers:
             return self.compare_with_me(pcm, candidate)
-        votes = [self.role(pcm, {"candidate": candidate, "interviewer": voice})
-                 for voice in interviewers]
-        if all(vote == "candidate" for vote in votes):
-            return "candidate", None
-        if votes.count("interviewer") == 1 and "candidate" not in votes:
-            return "interviewer", None
-        if len(interviewers) < 4 and all(vote == "unknown" for vote in votes):
+        if len(interviewers) == 1:
+            known = self.role(pcm, {"candidate": candidate, "interviewer": interviewers[0]})
+        else:
+            known = self.panel_identity(pcm, (candidate, *interviewers))
+        if known != "unknown":
+            return known, None
+        if len(interviewers) < 4:
             _, proposal = self.compare_with_me(pcm, candidate)
             if proposal is not None and all(np.dot(proposal, v) < .45 for v in interviewers):
                 return "unknown", proposal
         return "unknown", None
+
+    def panel_identity(self, pcm, voices):
+        # Retain individual identities until all windows agree; a hand-off
+        # between two interviewers must not become one attributed question.
+        signal = self.voiced(pcm)
+        if len(signal) < 16000:
+            return "unknown"
+        references = np.asarray(voices)
+        whole = self.embedding(signal) @ references.T
+        winner = np.argmax(whole)
+        rivals = np.arange(len(voices)) != winner
+        if whole[winner] < .60 or whole[winner] - max(whole[rivals]) < .20:
+            return "unknown"
+        for width in (16000, 32000):
+            length = min(width, len(signal))
+            starts = np.linspace(0, len(signal)-length,
+                                 1 + int(np.ceil((len(signal)-length)/(length/2))), dtype=int)
+            scores = np.array([self.embedding(signal[i:i+length]) @ references.T for i in starts])
+            leads = scores[:, winner] - np.max(scores[:, rivals], axis=1)
+            if min(leads) < .06 or np.median(leads) < .20:
+                return "unknown"
+            # A noisy mixture may lead every rival without matching anyone
+            # well. Require absolute support in the phrase or its long windows.
+            if (width == 32000 and max(whole[rivals]) >= .30 and whole[winner] < .72
+                    and np.median(scores[:, winner]) < .62):
+                return "unknown"
+            if length == len(signal):
+                break
+        return "candidate" if winner == 0 else "interviewer"
 
     def role(self, pcm, refs):
         chosen = self.identify(pcm, refs)

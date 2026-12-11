@@ -7,7 +7,10 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   const [system,user]=JSON.parse(raw).messages;
   if(!recovering&&user.content.includes('SLOW') || slowAnswers&&!system.content.startsWith('Translate'))return;
   res.writeHead(200,{'Content-Type':'text/event-stream'});
-  const content=user.content.includes('recommended the payment')?'我建議付款。財政部核准了這筆付款。':
+  const content=user.content.includes('Check the device clock')?(system.content.includes('JSON object')?'{"translation":"檢查裝置時脈。"}':'This is an untranslated sentence.'):
+   user.content.includes('Review false negatives')?(system.content.includes('JSON object')?'{"translation":"檢查漏檢案例。"}':'請檢查假陽性。'):
+   user.content.includes('Check the fixture')?'Traditional Chinese:\n檢查夾具。':
+   user.content.includes('recommended the payment')?'我建議付款。財政部核准了這筆付款。':
    user.content.includes('2.5')?'量測耗時 25 毫秒。':
    user.content.includes('1,200')?'共 1200 個樣本。':
    user.content.includes('from 80 ms to 40 ms')?'延遲從 40 毫秒變為 80 毫秒。':
@@ -70,6 +73,15 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
    if(i===13)assert.match(row.translation,/飛行員/);
   }
   await request('finish',{meeting:numeric});
+
+  const repaired=await request('start',{title:'Subtitle repair',resume:'Device validation.',job:'Engineer',desktopQuestions:true});
+  for(const [text,expected] of [['Check the device clock.','檢查裝置時脈。'],['Review false negatives.','檢查漏檢案例。'],['Check the fixture.','檢查夾具。']]){
+   const turn=await request('segment',{meeting:repaired,role:'interviewer',lang:'en',ms:0,text});
+   await wait(()=>events.some(e=>e.turn===turn && e.evt==='translation'));
+   const row=(await request('get',{meeting:repaired})).turns.find(t=>t.id===turn);
+   assert.equal(row.translation,expected);
+  }
+  await request('finish',{meeting:repaired});
 
   // Model output is deliberately held open during finish to check cancellation while running and queued.
   const next=await request('start',{resume:'The tenant signed the lease.',job:'Synthetic',desktopQuestions:true});

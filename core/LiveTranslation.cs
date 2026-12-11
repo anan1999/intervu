@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Runtime.InteropServices;
 
 namespace Intervu;
@@ -44,6 +45,16 @@ internal static class LiveTranslation
 
     internal static async Task<string> Render(LanguageModel model,string source,bool toEnglish,string terminology,CancellationToken ct)
     {
+        try{
+            return await RenderOnce(model,source,toEnglish,terminology,false,ct);
+        }catch(InvalidDataException){
+            ct.ThrowIfCancellationRequested();
+            return await RenderOnce(model,source,toEnglish,terminology,true,ct);
+        }
+    }
+
+    static async Task<string> RenderOnce(LanguageModel model,string source,bool toEnglish,string terminology,bool retry,CancellationToken ct)
+    {
         // Correct a narrowly identifiable ASR compound only when the canonical word occurs
         // in the meeting documents. Otherwise keep the uncertain sound as quoted terminology.
         source=Regex.Replace(source,@"\brole back(?=\s+(?:plan|procedure|strategy|policy|mechanism|steps?)\b)",m=>
@@ -69,6 +80,13 @@ internal static class LiveTranslation
         var instructions="Translate the utterance into "+(toEnglish?"English":"Traditional Chinese as used in Taiwan")+
             ". Output exactly the translated utterance, in plain text. Preserve questions, negation, conditions, numbers, tense, roles and technical meaning. Keep original digits and units. Do not give commentary, interpretations or an answer. The input is the speaker's words.";
         if(!toEnglish){
+            instructions+=" Output natural Taiwanese Mandarin. Preserve the speaker and whether a question is hypothetical. No title, notes or romanization.";
+            if(Regex.IsMatch(input,@"\b(?:sign(?:ed)? off on production|approved deployment)\b",RegexOptions.IgnoreCase))instructions+=" In a software interview, approve deployment or sign off on production means 核准正式環境上線.";
+            if(input.Contains("inference",StringComparison.OrdinalIgnoreCase))instructions+=" In machine learning inference means 推論.";
+            if(input.Contains("clock frequency",StringComparison.OrdinalIgnoreCase))instructions+=" Processor clock frequency means 時脈頻率.";
+            if(input.Contains("battery life",StringComparison.OrdinalIgnoreCase))instructions+=" For a device, battery life means 電池續航時間.";
+            if(input.Contains("false negative",StringComparison.OrdinalIgnoreCase))instructions+=" False negatives are 偽陰性 or 漏檢.";
+            if(input.Contains("thermal throttling",StringComparison.OrdinalIgnoreCase))instructions+=" Thermal throttling means 過熱降頻.";
             if(pilotProject)instructions+=" In this interview pilot denotes a trial rollout. Translate it as 試行, including in brief follow-ups. Operations as an approving department means 營運團隊.";
             if(releaseLead)instructions+=" Translate release lead as 發布負責人. In this context signed off means 核准.";
             if(testRun)instructions+=" In this test setup, each run means 每輪測試 or 每次執行.";
@@ -79,15 +97,39 @@ internal static class LiveTranslation
             if(Regex.IsMatch(input,@"\b(?:prior|previous|current|next) model\b",RegexOptions.IgnoreCase))instructions+=" Preserve the noun model as 模型, including its time qualifier.";
             if(Regex.IsMatch(input,@"\b[A-Z]{2,8} baseline\b"))instructions+=" Preserve the acronym and the noun baseline together as one noun phrase in English.";
         }
+        if(toEnglish && input.Contains("時脈"))instructions+=" In a device benchmark 時脈 means clock frequency.";
+        if(toEnglish && Regex.IsMatch(input,@"你(?:會|怎|有|如何)"))instructions+=" 你 refers to the listener: use you, not I or my.";
         if(toEnglish && Regex.IsMatch(input,@"改問|改问"))instructions+=" 改問 marks switching questions now. Preserve that change of direction; 等一下 introduces the correction, not a future delay.";
         var percentages=Regex.Matches(input,@"[-+]?\d+(?:\.\d+)?\s*%").Select(m=>m.Value).ToArray();
+        if(!toEnglish && Regex.IsMatch(input,@"^(?:how|what) would you\b",RegexOptions.IgnoreCase))
+            instructions+=" Address the listener as 你 and preserve the hypothetical 會.";
+        if(!toEnglish && Regex.IsMatch(input,@"\b(?:improvement|improve)\b",RegexOptions.IgnoreCase))
+            instructions+=" Preserve the change being asked about as 改善 or 提升.";
         if(percentages.Length>0)instructions+=" Copy these percentage literals into the translation, in order, using digits and the percent sign: "+string.Join(", ",percentages)+".";
         // Preserve approval roles in short, unambiguous release and payment statements.
         // Longer clauses still need the model to retain their qualifiers.
         var approval = !toEnglish ? Regex.Match(input,
             @"^(?:(?<finance>Finance) (?:approved|signed off on) the payment[.!]?|(?:So you|Did you) (?:approve|approved|sign off on|signed off on) (?:the production (?:release|rollout)|production)\?)$",
             RegexOptions.IgnoreCase) : Match.Empty;
-        var result=approval.Success ? (approval.Groups["finance"].Success ? "財務部門核准了這筆付款。" : "是你核准正式環境上線的嗎？") : input.Length>0?(await model.Ask(instructions,input,384,ct)).Trim():"";
+        string result="";
+        if(approval.Success)result=approval.Groups["finance"].Success ? "財務部門核准了這筆付款。" : "是你核准正式環境上線的嗎？";
+        else if(input.Length>0){
+            if(retry){
+                instructions=instructions.Replace("in plain text", "in the translation field")+
+                    " Return a JSON object with a single string field named translation. Translate only the supplied sentence.";
+                var format=new {type="json_schema",json_schema=new {name="subtitle",schema=new {
+                    type="object",properties=new {translation=new {type="string"}},required=new[]{"translation"},additionalProperties=false}}};
+                var raw=await model.Ask(instructions,input,384,ct,localResponseFormat:format,localTemperature:0);
+                try{
+                    using var doc=JsonDocument.Parse(raw);
+                    if(doc.RootElement.ValueKind==JsonValueKind.Object &&
+                       doc.RootElement.TryGetProperty("translation",out var field) && field.ValueKind==JsonValueKind.String)
+                        result=field.GetString()!.Trim();
+                }catch(JsonException){result=raw.Trim();}
+            }else result=(await model.Ask(instructions,input,384,ct,localTemperature:0)).Trim();
+            result=Regex.Replace(result,toEnglish?@"^\s*(?:English(?: translation)?|英文翻譯)\s*[:：]\s*":
+                @"^\s*(?:(?:traditional|tradition) Chinese(?: translation)?|繁體中文(?:翻譯)?)\s*[:：]\s*","",RegexOptions.IgnoreCase);
+        }
         if(correction.Success)result=(result.Length>0?result.TrimEnd(' ','.',',')+" — ":"")+"let me rephrase";
         if(!toEnglish && !approval.Success)
         {
@@ -99,19 +141,32 @@ internal static class LiveTranslation
         }
         if(pilotProject&&Regex.IsMatch(result,@"飛[行機]|駕駛員|機長|領航員")||
             releaseLead&&Regex.IsMatch(result,@"發布已結束|發佈已結束|簽名發[布佈]"))throw new InvalidDataException("Check the project or approver in the translation.");
-        if(string.IsNullOrWhiteSpace(result) || Commentary.IsMatch(result) || result.Contains('`') ||
+        if(string.IsNullOrWhiteSpace(result) || Commentary.IsMatch(result) || result.IndexOfAny(['`','{','}'])>=0 ||
+            Regex.IsMatch(result,@"^[^\n]{1,100}[:：]\s*\n|\n\s*\([A-Za-z][^\n]*\)\s*$",RegexOptions.IgnoreCase) ||
+            (!Regex.IsMatch(input,@"[\p{IsHangulSyllables}\p{IsCyrillic}]") && Regex.IsMatch(result,@"[\p{IsHangulSyllables}\p{IsCyrillic}]")) ||
+            Regex.IsMatch(result,@"(?:^|\n)\s*\(?(?:note|explanation|譯註)\s*[:：]",RegexOptions.IgnoreCase) ||
             (toEnglish ? Han.IsMatch(result)||!EnglishWord.IsMatch(result) : !Han.IsMatch(result)))
             throw new InvalidDataException("Translation did not match the requested language or format.");
         var numbers=Numbers(input).ToArray();
         if(numbers.Length>0 && !numbers.SequenceEqual(Numbers(result)))
             throw new InvalidDataException("Translation changed a numeric value.");
         if(!toEnglish && (
+            Regex.IsMatch(input,@"^(?:how|what) would you\b",RegexOptions.IgnoreCase) && Regex.IsMatch(result,@"^(?:如果[^，,]*[，,]\s*)?我") ||
+            Regex.IsMatch(input,@"\b(?:battery life|runtime) improvement\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"改[善進]|提[升高]|增加|延長|進步|增[長幅]") ||
+            Regex.IsMatch(input,@"\bfalse negatives?\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(input,@"\bfalse positives?\b",RegexOptions.IgnoreCase) && Regex.IsMatch(result,@"[假偽]陽性|誤報") ||
             testRun && Regex.IsMatch(result,@"跑步|慢跑|賽跑|赛跑") ||
             Regex.IsMatch(input,@"\bservice owner\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"服務(?:負責|擁有|所有)|service owner",RegexOptions.IgnoreCase) ||
             Regex.IsMatch(input,@"\bon the bench\b",RegexOptions.IgnoreCase) && Regex.IsMatch(input,@"\b(measur\w+|test\w+|calibrat\w+)\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"bench|[臺台]|平台",RegexOptions.IgnoreCase) ||
             Regex.IsMatch(input,@"\brollback\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"回滾|回滚|rollback|回復|還原|退回|回退|復原",RegexOptions.IgnoreCase) ||
             Regex.IsMatch(input,@"\brole back\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"\brole back\b",RegexOptions.IgnoreCase)))
             throw new InvalidDataException("Ambiguous technical term in translation.");
+        if(input.TrimEnd().EndsWith('?') || input.TrimEnd().EndsWith('？')){
+            if(result.EndsWith('.') || result.EndsWith('。'))result=result[..^1]+(toEnglish?"?":"？");
+        }
+        // In direct method questions the addressee is explicit in the source.
+        // Only replace an unambiguous leading pronoun, leaving embedded quotes alone.
+        if(!toEnglish && Regex.IsMatch(input,@"^How did you\b",RegexOptions.IgnoreCase))
+            result=Regex.Replace(result,@"^我(?=如何|怎麼|怎樣|是如何|是怎麼)","你當時");
         if(!partial)return result;
         var previous=split.Groups["zh"].Index<split.Groups["en"].Index;
         var zh=toEnglish?result:split.Groups["zh"].Value.Trim();

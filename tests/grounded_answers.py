@@ -123,6 +123,15 @@ def main():
         try:
             core.call("config", provider="local", model="test", url=f"http://127.0.0.1:{server.server_port}/v1")
             interview_context_pairs(core)
+            # Captured panel answer: valid English and topically related, but diagnoses the wrong workload.
+            server.selected_fragments={"proposal":"I would inspect power consumption patterns during training to identify potential correlations with temperature rise."}
+            thermal="How would you investigate thermal throttling during on-device inference?"
+            plan=core.call("rehearseAnswer",configured=True,resume=resume,job="On-device ML engineer",question=thermal)
+            assert "training" not in plan["text"].lower() and "clock frequency" in plan["text"].lower() and not plan["sources"],plan
+            training=core.call("rehearseAnswer",configured=True,resume=resume,job="On-device ML engineer",
+                               question="How would you investigate thermal throttling during on-device training?")
+            assert "during training" in training["text"],training
+            server.selected_fragments=None
             prep = dict(resume="I designed a folding hinge.", job="Designer")
             cards = core.call("prepare", cards=True, **prep)
             assert cards["cards"][0] == {"question":"What did you design?", "quote":prep["resume"]}
