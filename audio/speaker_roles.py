@@ -86,27 +86,33 @@ class VoiceMatcher:
         # Require agreement across windows; a speaker change must not label a whole clip.
         length = min(len(signal), 32000)
         edges = np.linspace(0, len(signal)-length, 1 + int(np.ceil((len(signal)-length)/16000)), dtype=int)
-        roles = set()
-        for start in edges:
-            v = self.embedding(signal[start:start+length])
-            mine, other = (float(np.dot(v, refs[k])) for k in ("candidate", "interviewer"))
-            # A weak absolute match can still win against a much worse second
-            # reference. Abstain in that case as well as when both match.
-            if max(mine, other) < .62 or abs(mine-other) < .20:
-                return "unknown"
-            roles.add("candidate" if mine > other else "interviewer")
-        if len(roles) != 1:
+        role_names = ("candidate", "interviewer")
+        references = np.array([refs[name] for name in role_names])
+        scores = np.array([self.embedding(signal[start:start+length]) @ references.T for start in edges])
+        winner = int(np.argmax(scores[0]))
+        other = 1-winner
+        margins = scores[:, winner] - scores[:, other]
+        if np.min(margins) < .12:
             return "unknown"
-        role=roles.pop()
-        # A short intervention beneath the louder speaker can disappear when
-        # averaged over two seconds. Reject a local reversal without assigning
-        # an entire utterance from any one short window.
-        if len(signal)>32000:
-            other_role="interviewer" if role=="candidate" else "candidate"
-            contrast=np.asarray(refs[role])-np.asarray(refs[other_role])
-            for offset in range(0,len(signal)-16000+1,8000):
-                local = self.embedding(signal[offset:offset+16000])
-                margin = np.dot(local, contrast)
-                if margin < .20 or (margin < .35 and np.dot(local, refs[role]) < .60):
-                    return "unknown"
-        return role
+        usual = np.min(margins) >= .20 and np.min(scores[:, winner]) >= .62
+        if len(signal) <= 32000:
+            return role_names[winner] if usual else "unknown"
+
+        local_scores = np.array([self.embedding(signal[i:i+16000]) @ references.T
+                                 for i in range(0, len(signal)-16000+1, 8000)])
+        local_margins = local_scores[:, winner] - local_scores[:, other]
+        if usual and np.all(local_margins >= .20) and np.all(
+                (local_margins >= .35) | (local_scores[:, winner] >= .60)):
+            return role_names[winner]
+
+        # Short phonetic windows can be a weak match even for the right voice.
+        # Accept only if both time scales agree throughout and the full phrase
+        # independently matches the reference with a clear lead.
+        if (np.min(local_margins) >= .15 and np.median(local_margins) >= .35
+                and np.max(local_scores[:, other]) < .30):
+            whole = self.embedding(signal) @ references.T
+            if (whole[winner] >= .72 and whole[winner]-whole[other] >= .40
+                    or (whole[winner] >= .58 and np.max(scores[:, other]) < .20
+                        and np.min(scores[:, winner]) >= .45)):
+                return role_names[winner]
+        return "unknown"
