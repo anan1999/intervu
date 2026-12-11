@@ -54,6 +54,10 @@ internal static class LiveTranslation
         var partial=split.Success && EnglishWord.Matches(split.Groups["en"].Value).Count>=4 &&
             !EnglishWord.IsMatch(split.Groups["zh"].Value);
         var input=partial?split.Groups[toEnglish?"zh":"en"].Value.Trim():source;
+        // Disambiguate repeated executions only when both the utterance and meeting support that sense.
+        var testRun=!toEnglish && Regex.IsMatch(input,@"\b(?:per|each|every) run\b",RegexOptions.IgnoreCase)
+            && Regex.IsMatch(input,@"\b(?:inputs?|clips?|datasets?|benchmarks?|samples?|latency)\b",RegexOptions.IgnoreCase)
+            && Regex.IsMatch(terminology,@"\b(?:validation|benchmark|inference|latency|regression tests?)\b|驗證|基準測試|推論",RegexOptions.IgnoreCase);
         // In bilingual speech a trailing turn marker can reverse the earlier instruction.
         // Translate that marker independently so the source's explicit correction survives.
         var correction=toEnglish && partial ? Regex.Match(input,@"(?:等(?:我)?一下|等會兒|等一等)?[\s，,。]*我改[問问][\s，,。:：]*$") : Match.Empty;
@@ -61,6 +65,7 @@ internal static class LiveTranslation
         var instructions="Translate the utterance into "+(toEnglish?"English":"Traditional Chinese as used in Taiwan")+
             ". Output exactly the translated utterance, in plain text. Preserve questions, negation, conditions, numbers, tense, roles and technical meaning. Keep original digits and units. Do not give commentary, interpretations or an answer. The input is the speaker's words.";
         if(!toEnglish){
+            if(testRun)instructions+=" In this test setup, each run means 每輪測試 or 每次執行.";
             if(Regex.IsMatch(input,@"\bbench\b",RegexOptions.IgnoreCase))instructions+=" Preserve the word bench in English when its sense is uncertain. In a measurement setup it can mean 測試台.";
             if(Regex.IsMatch(input,@"\bservice owner\b",RegexOptions.IgnoreCase))instructions+=" Use 服務負責人 or retain service owner for the service ownership role.";
             if(Regex.IsMatch(input,@"\brollback\b",RegexOptions.IgnoreCase))instructions+=" In deployment, rollback means 回滾 or 回復到前一版本.";
@@ -79,6 +84,7 @@ internal static class LiveTranslation
         if(numbers.Length>0 && !numbers.SequenceEqual(Numbers(result)))
             throw new InvalidDataException("Translation changed a numeric value.");
         if(!toEnglish && (
+            testRun && Regex.IsMatch(result,@"跑步|慢跑|賽跑|赛跑") ||
             Regex.IsMatch(input,@"\bservice owner\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"服務(?:負責|擁有|所有)|service owner",RegexOptions.IgnoreCase) ||
             Regex.IsMatch(input,@"\bon the bench\b",RegexOptions.IgnoreCase) && Regex.IsMatch(input,@"\b(measur\w+|test\w+|calibrat\w+)\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"bench|[臺台]|平台",RegexOptions.IgnoreCase) ||
             Regex.IsMatch(input,@"\brollback\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"回滾|回滚|rollback|回復|還原|退回|回退|復原",RegexOptions.IgnoreCase) ||
