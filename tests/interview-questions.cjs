@@ -10,6 +10,8 @@ test("asks, indirect speech and unfinished questions across languages",()=>{
  for(const text of ["I know how you did it.","我知道怎麼做。","嗯？","這是我們確認資料的方法。","We used the same clips."])
    assert.equal(intent(text),"other",text);
  assert.equal(intent("How did you compare the clips, and…"),"unfinished");
+ assert.equal(intent("先談一個例子 Describe a disagreement you had about a release."),"question");
+ assert.equal(intent("I heard you describe a disagreement."),"other");
 });
 test("only one response to a complete, attributed question after a correction",async()=>{
  const sent=[],ws={send:s=>sent.push(JSON.parse(s)),close(){}};

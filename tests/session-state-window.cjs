@@ -20,6 +20,7 @@ app.whenReady().then(async()=>{
     if(op==="config")return {provider:"codex",grantOnly:true,realtime:true,realtimeLang:"en"};
     if(op==="history"||op==="devices")return [];
     if(op==="start"||op==="stop")return id;
+    if(op==="playbackMode")return p.enabled;
     if(op==="get")return doc;
     if(op==="summary")return new Promise(resolve=>{finishSummary=resolve;});
     return null;
@@ -31,6 +32,11 @@ app.whenReady().then(async()=>{
   await win.loadFile(path.join(desktop,"index.html"));
   await poll(()=>run("!restoring"));
   await run("state.resume='Median latency was 12 ms.';state.job='Engineer';start(false)");
+  await click("playback-mode");await poll(()=>run("state.reference===true"));
+  send({evt:"segment",role:"reference",turn:3,ms:3,text:"Why is my account locked?",lang:"en"});
+  await poll(()=>run("document.querySelector('#log-reference')?.innerText.includes('account locked')"));
+  assert.equal(await run("!!document.querySelector('#log-reference [data-action^=answer-now]')"),false);
+  await click("playback-mode");await poll(()=>run("state.reference===false"));
   await run("page('prep')");
   await run("let r=document.getElementById('resume');r.value='Median latency was 99 ms.';r.dispatchEvent(new Event('input',{bubbles:true}));page('live')");
   send({evt:"segment",role:"interviewer",turn:10,ms:10,text:"What was the median latency?",lang:"en"});

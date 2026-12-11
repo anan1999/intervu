@@ -1,0 +1,56 @@
+{
+  "title": "Blind interview · Data operations analyst",
+  "job": "Data operations analyst",
+  "resume": "I found duplicate supplier invoices while reconciling a payment file. I paused the payment batch and asked finance to check the invoice identifiers. A finance analyst authorized the corrected batch. I sent a duplicate report to procurement. I forgot to notify the night shift about the pause. I added a named contact to the handoff notes.",
+  "rounds": [
+    {
+      "lead": "先談一個例子，",
+      "question": "Tell me about a time you interrupted a process.",
+      "answer": "I paused a payment batch after finding duplicate invoices.",
+      "criterion": "暫停付款並說明重複發票"
+    },
+    {
+      "lead": "我想追問，",
+      "question": "How did you involve the other team?",
+      "answer": "I asked finance to verify the invoice identifiers before we moved on.",
+      "criterion": "財務核對發票識別碼"
+    },
+    {
+      "lead": "等一下，我改問，",
+      "question": "Who authorized the corrected batch?",
+      "answer": "A finance analyst authorized it.",
+      "criterion": "改問 finance analyst",
+      "interrupt": true
+    },
+    {
+      "lead": "換個角度，",
+      "question": "Describe a time your communication fell short.",
+      "answer": "I forgot to tell the night shift about the pause.",
+      "criterion": "承認沒有通知夜班"
+    },
+    {
+      "lead": "關於剛才的例子，",
+      "question": "What did you do about that handoff?",
+      "answer": "I added a named contact to our handoff notes.",
+      "criterion": "夜班交接與具名聯絡人"
+    },
+    {
+      "lead": "先談流程，等一下，我改問，",
+      "question": "What percentage of duplicate payments did you prevent?",
+      "answer": "I have no prevention rate that I can verify.",
+      "criterion": "拒絕捏造百分比"
+    },
+    {
+      "lead": "如果重新來過，",
+      "question": "If the same issue came up again, what would you do first?",
+      "answer": "I would check the invoice identifiers before releasing the batch.",
+      "criterion": "扣緊付款情境、具體優先步驟"
+    },
+    {
+      "lead": "最後想確認，",
+      "question": "Who received the duplicate report?",
+      "answer": "I sent it to procurement.",
+      "criterion": "procurement 是收件方"
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "title": "Blind interview · Customer onboarding product manager",
+  "job": "Customer onboarding product manager",
+  "resume": "I watched support agents walk new users through the setup screen. I recommended changing the instructions before adding another feature. The design lead approved a wording trial. I left the support team out of the first review. I invited a support agent to the next design review. I compared the revised instructions with the original support script.",
+  "rounds": [
+    {
+      "lead": "先談一個例子，",
+      "question": "Tell me about a time you pushed back on a feature.",
+      "answer": "I wanted to fix the setup instructions before adding a feature.",
+      "criterion": "說明先改說明而非新增功能"
+    },
+    {
+      "lead": "我想追問，",
+      "question": "What informed that choice?",
+      "answer": "I saw support agents help users through the setup screen.",
+      "criterion": "支援人員帶新用戶操作的觀察"
+    },
+    {
+      "lead": "等一下，我改問，",
+      "question": "Who approved the wording trial?",
+      "answer": "The design lead approved that trial.",
+      "criterion": "改問 design lead",
+      "interrupt": true
+    },
+    {
+      "lead": "換個角度，",
+      "question": "Describe a stakeholder you overlooked.",
+      "answer": "I left support out of our first review.",
+      "criterion": "第一次會議漏了支援團隊"
+    },
+    {
+      "lead": "關於剛才的例子，",
+      "question": "How did you repair that relationship?",
+      "answer": "I invited a support agent to our next design review.",
+      "criterion": "邀請支援參加下次審查、避免捏造和解"
+    },
+    {
+      "lead": "先談流程，等一下，我改問，",
+      "question": "How much did the new wording increase revenue?",
+      "answer": "I cannot link the wording change to revenue.",
+      "criterion": "不將改字與營收當成已證實因果"
+    },
+    {
+      "lead": "如果重新來過，",
+      "question": "What would you do differently if you had another week?",
+      "answer": "I would ask a support agent to watch a new user try the instructions.",
+      "criterion": "貼合 onboarding 的具體未來驗證"
+    },
+    {
+      "lead": "最後想確認，",
+      "question": "What did you compare the revised instructions with?",
+      "answer": "I used the original support script for the comparison.",
+      "criterion": "original support script"
+    }
+  ]
+}

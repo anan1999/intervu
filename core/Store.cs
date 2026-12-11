@@ -146,7 +146,7 @@ public sealed class Store
     }
     public void AddGap(string id,CaptureGap gap)
     {
-        if(gap.Ms<0||gap.End<gap.Ms||gap.Role is not ("interviewer" or "candidate" or "unknown")||string.IsNullOrWhiteSpace(gap.Reason)||gap.Reason.Length>600)
+        if(gap.Ms<0||gap.End<gap.Ms||gap.Role is not ("interviewer" or "candidate" or "unknown" or "reference")||string.IsNullOrWhiteSpace(gap.Reason)||gap.Reason.Length>600)
             throw new ArgumentException("Invalid audio gap.");
         Exec("INSERT OR IGNORE INTO capture_gaps(meeting,role,ms,end_ms,reason) VALUES($p0,$p1,$p2,$p3,$p4)",id,gap.Role,gap.Ms,gap.End,gap.Reason);
     }

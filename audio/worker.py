@@ -106,6 +106,8 @@ def recover_question_tail(model, pcm, text, alternative, metadata=None):
     import numpy as np
     han=r"[\u3400-\u9fff]"
     en_ask=r"\b(?:how|what|who|when|why|where|which|can|could|would|will|do|did|does|is|are|was|were|have|tell me|describe|explain|walk me through)\b"
+    confirmation=re.match(r"^((?:(?:我想|先|再)?確認一下|我確認一下|是這樣嗎)[，,。\s]*)so you\b",alternative,re.I)
+    reported=r"^(?:my (?:manager|colleague)|the (?:customer|client)) (?:asked|said)\b"
     zh_ask=r"怎麼|怎么|為什麼|为什么|為何|如何|多少|什麼|什么|誰|谁|哪[種个個]|[嗎吗呢]"
     english=set(re.findall(r"[a-z]{3,}",alternative.lower()))-{"the","and","you","are","how","what","was","did","for","with","your"}
     chinese={word[i:i+2] for word in re.findall(han+"{2,}",alternative) for i in range(len(word)-1)}
@@ -148,6 +150,16 @@ def recover_question_tail(model, pcm, text, alternative, metadata=None):
                 return clause+" "+text
         elif language=="en":
             words=set(re.findall(r"[a-z]+",clause.lower()))
+            # A declarative confirmation can sound like a statement in isolation.
+            # Require a confirmation lead and agreement between both decoders on
+            # the entire English clause before using it as an interviewer question.
+            if confirmation and re.match(r"^so you\b",clause,re.I):
+                heard=re.findall(r"[a-z]+",clause.lower())
+                streamed=re.findall(r"[a-z]+",alternative[confirmation.end(1):].lower())
+                if len(heard)>=5 and heard==streamed:
+                    return confirmation.group(1).strip()+" "+clause.rstrip(".?!")+"?"
+            if re.match(reported,clause,re.I) and (acoustic or len(words&english)>=2):
+                return text+" "+clause
             if re.match(en_ask,clause,re.I) and (not anchors or words&anchors):
                 return text+" "+clause
         elif re.search(zh_ask,clause) and (not anchors or any(pair in clause for pair in anchors)):

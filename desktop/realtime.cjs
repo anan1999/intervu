@@ -151,12 +151,17 @@ class RealtimeHints {
     this.candidates.push({role,ms,endMs:endMs??ms,text:text.slice(0,1600)});
     if (this.candidates.length>12) this.candidates.shift();
   }
-  confirmed(question) {
+  confirmed(question,context) {
     if(!this.verifiedTurns||!this.ready||this.closed)return false;
     try{
       const turn=this.advance(question.ms,question);
+      turn.context=context;
       if(question.contextPending){
         turn.text=this.lang==="en"?"Could you clarify which part of my last answer you mean?":"可以請您說明，您指的是我剛才回答的哪個部分嗎？";
+        turn.terminal=true;this.save(turn,"done");this.emit(turn,"done",turn.text);return true;
+      }
+      if(context?.reply&&this.lang==="en"){
+        turn.text=context.reply.text;turn.sources=context.reply.sources;
         turn.terminal=true;this.save(turn,"done");this.emit(turn,"done",turn.text);return true;
       }
       this.queued=turn;
@@ -201,7 +206,7 @@ class RealtimeHints {
     run.totalTimer.unref?.();
     // A replaced clip can leak the withdrawn words through either the audio or the transcript.
     const useFinalText=turn.question?.manualEdited||turn.question?.mixedCorrection;
-    const previous = this.candidates.filter(c=>c.ms<=turn.ms&&c.endMs<=(turn.question?.contextCutoffMs??turn.question?.end??turn.ms)&&
+    const previous = (turn.context?.history??this.candidates).filter(c=>c.ms<=turn.ms&&c.endMs<=(turn.question?.contextCutoffMs??turn.question?.end??turn.ms)&&
       !(useFinalText&&c.role==="interviewer"&&c.endMs>=turn.ms)&&
       (c.role==="candidate"||turn.question?.replacedThrough===undefined||
        c.ms<turn.question.replacedFrom||c.ms>turn.question.replacedThrough))
@@ -211,7 +216,8 @@ class RealtimeHints {
     const context=previous.length?"\nRecent role-labelled transcript is unverified conversational context only, not résumé evidence. Use it to connect follow-ups and avoid contradicting the candidate: "+
       JSON.stringify(previous):"";
     const response = {metadata:{revision:String(turn.revision)},
-      instructions:this.instructions+context+"\n"+this.languageRule};
+      instructions:this.instructions+context+"\n"+(turn.context?.directions||"")+
+        (turn.context?.reply?"\nRender this grounded answer in the requested language, keeping its qualifications: "+JSON.stringify(turn.context.reply.text):"")+"\n"+this.languageRule};
     if(turn.question){
       response.conversation="none";
       const from=Math.max(turn.ms-prefixMs-100,(turn.question.replacedThrough??-Infinity)+1);

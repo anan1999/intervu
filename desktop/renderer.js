@@ -207,7 +207,7 @@ function syncRealtimePanel(){
  hold.setAttribute("aria-pressed",String(!!state.readingPaused));
  const question=$("reading-question"),prompt=held?.prompt||"";
  if(question.textContent!==prompt){question.textContent=prompt;question.title=prompt;}
- const same=held&&nextCue?.revision===held.revision;
+ const same=held&&nextCue&&(nextCue.revision===held.revision||(held.questionId!=null&&nextCue.questionId===held.questionId));
  $("followup-label").textContent=(same?bi("本題更新","Updated answer"):bi("待看回答","Up next"))+" · "+waiting.length;
  panel.querySelector(".rt-next").hidden=!nextCue;
  $("realtime-status").hidden=!!held;
@@ -353,7 +353,8 @@ function live(){
  const contextPanel=context?'<section class="pane question">'+context+'</section>':"";
  const evidence='<section class="pane answer" '+(state.config.realtime||!q?.evidence?'hidden':'')+'><details><summary>'+T("本題提供給模型的履歷段落")+'</summary><p id="draft">'+esc(q?.evidence||"")+'</p></details></section>';
  const offline=state.offlineRun;
- const controls=(offline?btn("offline-pause",state.offlinePaused?bi("繼續","Resume"):bi("暫停","Pause")):"")+(state.active?btn("stop",T("結束並保存")):btn("prep",T("回到準備資料")));
+ const reference=state.active&&!offline&&!shared&&!state.demo?btn("playback-mode",state.reference?bi("播放素材中 · 恢復面試","Playing reference · resume interview"):bi("標記系統播放素材","Mark reference playback")):"";
+ const controls=reference+(offline?btn("offline-pause",state.offlinePaused?bi("繼續","Resume"):bi("暫停","Pause")):"")+(state.active?btn("stop",T("結束並保存")):btn("prep",T("回到準備資料")));
  const mode=offline?esc(state.offlineTitle)+" · "+bi("第 "+state.offlineRound+" / 8 題","Question "+state.offlineRound+" of 8"):state.transcriptOnly?bi("僅本機逐字稿","Local transcript only"):state.active?T("雙向辨識與翻譯"):T("尚未開始收音");
  const pending=state.partial?'<p id="live-caption" class="partial-caption">'+esc(state.partial.text)+'</p>':"";
  return '<div class="live-heading">'+head(T("面談工作台"),mode)+'<div class="tools">'+controls+'</div></div>'+(offline?"":audio)+
@@ -422,7 +423,7 @@ function review(){
    const turn=r?.turns.find(t=>clock(t.ms)===stamp);
    return turn?'<button class="timestamp" data-jump="'+turn.id+'">'+stamp+'</button>':label;
  });
- const lines=r?.turns.map(t=>'<article class="history-line" id="turn-'+t.id+'" tabindex="-1"><small class="timestamp">'+clock(t.ms)+'</small>　'+(t.role==="unknown"?bi("說話者待確認","Unassigned speaker"):t.role==="candidate"?((mock||offline)?T("模擬應試者"):T("我")):((mock||self)&&t.id>1?T("面試官追問"):T("面試官")))+
+ const lines=r?.turns.map(t=>'<article class="history-line" id="turn-'+t.id+'" tabindex="-1"><small class="timestamp">'+clock(t.ms)+'</small>　'+(t.role==="reference"?roleName(t.role):t.role==="unknown"?bi("說話者待確認","Unassigned speaker"):t.role==="candidate"?((mock||offline)?T("模擬應試者"):T("我")):((mock||self)&&t.id>1?T("面試官追問"):T("面試官")))+
    (t.clip?("<audio controls preload=\"metadata\" aria-label=\""+T("播放錄音")+"\" src=\"")+esc(t.clip)+'"></audio>':'')+
    '<p>'+highlightAnswer(t,r.meeting.coach)+'</p><p>'+esc(t.translation)+'</p>'+(!mock&&!self&&!offline&&!transcript&&!t.translation?'<small>'+esc(statusLabel(t.translationStatus||"unknown"))+'</small> '+btn("retry-translation-"+t.id,bi("補譯這段","Translate this turn")):'')+(self&&t.file?'<details><summary>'+bi('錄音辨識原文','Original transcript')+'</summary>'+esc(t.raw)+'</details>':'')+(mock&&t.script?("<details><summary>"+T("合成音檔原稿")+"</summary>")+esc(t.script)+'</details>':'')+(!transcript&&t.answer?'<details '+(mock?'open':'')+("><summary>"+T("回答建議")+"</summary><p>")+esc(t.answer)+'</p>'+citations(t,r.meeting.resume)+'</details>':'')+'</article>').join("");
  return head((self||mock||offline)?T("演練回放"):T("面後回顧"),T("逐字稿保存在此 Windows 使用者的本機資料夾。"))+'<div class="grid deskgrid"><div class="stack">'+(r?(self?coachPanel(r):'')+pane(esc(r.meeting.title),'<div class="saved-summary">'+(self?r.turns.filter(t=>t.role==="interviewer").map(t=>'<p><button class="timestamp" data-jump="'+t.id+'">'+clock(t.ms)+'</button> '+esc(deskLocale()==="en"?t.text:t.translation)+'</p>').join(""):summary)+'</div>'+(mock?("<details><summary>"+T("本場職缺說明")+"</summary>")+esc(r.meeting.job)+'</details>':'')+'<div class="flex">'+((mock||self||offline||transcript)?'':btn("summary",summaries.has(r.meeting.id)?bi("摘要生成中","Generating summary"):T("產生／更新摘要")))+exportControls(r)+(!state.active?btn("delete-meeting",bi("刪除本場","Delete interview")):"")+'</div>')+questionReview(r)+(transcript?"":realtimeReview(r))+pane(transcript?bi("原文逐字稿","Original transcript"):T("雙語逐字稿"),lines||T("沒有定稿發言。")):pane(T("面試紀錄"),T("從右側選擇場次。")))+'</div>'+pane(T("場次"),state.history.map(h=>btn("open-"+esc(h.id),esc(h.title)+(h.status==="interrupted"?T("（中斷）"):""))).join(" ")||T("尚無紀錄"))+'</div>';
@@ -475,7 +476,7 @@ document.addEventListener("input",e=>{
 });
 async function start(demo,transcriptOnly=false){
  if(state.active)throw Error(T("請先結束目前場次"));
- clearReviewAudio();state.transcriptOnly=transcriptOnly;state.demo=demo;if(demo){Object.assign(state,await call("sample"));}
+ clearReviewAudio();state.reference=false;state.transcriptOnly=transcriptOnly;state.demo=demo;if(demo){Object.assign(state,await call("sample"));}
  state.sessionProfile=Object.freeze({resume:transcriptOnly?"":state.resume,job:transcriptOnly?"":state.job,cards:transcriptOnly?[]:availableCards().map(c=>({...c}))});
  state.rows=[];state.usage=null;state.latestQuestionTurn=0;state.textSequence=0;state.speaking={};state.partial=null;state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
  resetReadingFollow();state.realtimeCue=null;state.readingCue=null;state.cueHistory=[];state.awaitingRealtimeStart=true;
@@ -530,6 +531,7 @@ document.addEventListener("click",async e=>{
  const a=b.dataset.action;if(!a)return;state.busy=true;b.disabled=true;note("");if(state.page==="self")render();
  if(a==="offline-start"){state.transcriptOnly=false;await startOffline();}
  else if(a==="offline-pause"){await pauseOffline();}
+ else if(a==="playback-mode"){state.reference=await call("playbackMode",{meeting:state.active,enabled:!state.reference});state.partial=null;render();}
  else if(a==="capture-only"){await start(false,true);}
  else if(a.startsWith("retry-submit-")){await retryAction(a);}
  else if(a.startsWith("self-")){await selfAction(a);}
@@ -664,6 +666,8 @@ function receiveDeskEvent(e){
  if(e.evt==="audio"&&e.type==="speechActivity"){
   if(e.meeting&&e.meeting!==state.active)return;
   state.speaking??={};state.speaking[e.role]=e.active;
+  if(e.role==="reference")state.speaking.interviewer=false;
+  if(e.role==="interviewer")state.speaking.reference=false;
   if(!e.active)quietUntil=Math.max(quietUntil,performance.now()+(e.role==="interviewer"?400:1600));
   syncRealtimePanel();
   if($("overlap-note"))$("overlap-note").hidden=!(state.speaking.interviewer&&state.speaking.candidate);
@@ -696,7 +700,7 @@ render();
    if(snapshot?.id&&!state.active){
      state.sessionProfile=Object.freeze(snapshot.profile);state.active=snapshot.id;
      state.windowHidden=snapshot.windowHidden;
-     state.shared=snapshot.shared;state.demo=snapshot.demo;state.transcriptOnly=snapshot.transcriptOnly;
+     state.shared=snapshot.shared;state.demo=snapshot.demo;state.transcriptOnly=snapshot.transcriptOnly;state.reference=!!snapshot.reference;
      state.textSequence=0;state.cueHistory=[];resetReadingFollow();
      for(const e of snapshot.events)receiveDeskEvent(e);
      state.page="live";status(bi("已接回面試","Interview restored"));

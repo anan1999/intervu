@@ -5,6 +5,42 @@ const {handle,sentences,selection,scorecard,scoreMarkdown}=require("../desktop/s
 const {read,history}=require("../desktop/rehearsal.cjs");
 const grading=input=>{const turns=Array.isArray(input)?input:[input],turn=turns[0];return JSON.stringify({criticalIssues:[],criteria:["relevance","specificity","reasoning","clarity"].map(key=>({key,score:15,turnId:turn.id,quote:turn.text,reasonEn:"Partial evidence.",reasonZh:"證據部分完整。",improveEn:"Explain the check.",improveZh:"說明檢查方式。"})),perQuestion:turns.map(t=>({turnId:t.id,scores:{relevance:15,specificity:15,reasoning:15,clarity:15},quote:t.text,reasonEn:"Partial.",reasonZh:"部分完整。",improveEn:"Explain.",improveZh:"說明。",criticalIssues:[]}))});};
 
+test("behavioral practice alternates bilingual topics and confirmed-answer follow-ups through replay",async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-behavioral-"));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const topics=require("../desktop/behavioral-questions.js"),seen=[],anchors=[];
+  const request=async(op,data)=>{
+    if(op==="interviewTranslation")return "你當時考慮了哪一項風險？";
+    if(op==="candidateScore")return grading(data.evidence.turns.filter(t=>t.role==="candidate"));
+    assert.equal(data.kind,"behavioral");
+    if(op==="candidateCoach")return JSON.stringify({id:1,reasonEn:"Clarify.",reasonZh:"釐清。",drillEn:"Give context.",drillZh:"補充背景。"});
+    assert.equal(op,"candidateFollow");
+    const last=data.evidence.dialogue.at(-1);
+    assert.equal(last.text,data.evidence.sentences[0].text);
+    anchors.push(last.text);
+    return JSON.stringify({id:1,probe:"decision"});
+  };
+  const run=(op,p={})=>handle(op,p,{root,request});
+  let d=await run("selfBegin",{kind:"behavioral",topic:"mistake",resume:"Synthetic",job:"Engineer",targetRounds:20});
+  assert.equal(d.turns[0].topic,"mistake");
+  for(let i=1;i<=20;i++){
+    d=await run("selfLoad");
+    const q=d.turns.at(-1);
+    if(i%2){
+      const item=topics.find(x=>x.id===q.topic);
+      assert.equal(q.translation,item.translation);assert.equal(q.text,item.question);
+      seen.push(q.topic);
+    }else assert.equal(q.anchor,anchors.at(-1));
+    const result=await run("selfConfirm",{uuid:d.uuid,round:d.round,text:"I reviewed case "+i+"."});
+    if(i===20){
+      const replay=await read(root,result.id);
+      assert.equal(replay.turns.length,40);
+      assert.equal(replay.turns[0].topic,"mistake");
+      assert.equal(replay.meeting.score.perQuestion.length,20);
+    }
+  }
+  assert.equal(new Set(seen).size,10);assert.equal(anchors.length,10);
+});
 test("Follow-up uses the corrected words; stale rounds and invalid coaching leave the draft intact",async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-practice-test-"));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));

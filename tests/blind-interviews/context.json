@@ -1,0 +1,15 @@
+{
+  "title": "Release readiness · fictional follow-up interview",
+  "job": "Release validation engineer",
+  "resume": "I ran the validation. The release lead signed off on production. Operations approved the pilot. Finance approved the payment. I changed the retry checklist. I verified the checklist with an offline replay. My colleague told me the handoff was too late. 18 of 20 pilot devices passed.",
+  "rounds": [
+    {"lead":"先確認一下，","question":"So you signed off on production?","answer":"I ran validation. The release lead signed off.","criterion":"答出 release lead 核准，保留自己負責驗證的界線"},
+    {"lead":"請繼續，","question":"Right, right, go on.","answer":"I recommended the payment. Finance approved the payment.","criterion":"附和不產生新回答"},
+    {"lead":"等一下，我改問，","question":"Going back to the pilot, who approved that?","answer":"Operations approved the pilot.","criterion":"被插話後回到較早的 pilot，而非最近的付款","interrupt":true},
+    {"lead":"回到做法，","question":"What did you change, and how did you know it worked?","answer":"I changed the checklist and verified it with an offline replay.","criterion":"先說更改 retry checklist，再說如何驗證"},
+    {"lead":"我想了解，","question":"What would your colleague say you got wrong?","answer":"My colleague told me that I handed it over too late.","criterion":"只引用直接回饋，不替對方猜測"},
+    {"lead":"是這樣嗎，","question":"So ninety percent of all customer devices passed?","answer":"The counts only describe the pilot.","criterion":"保留原始分子分母與 pilot 範圍"},
+    {"lead":"先聽當時的原話，","question":"My manager asked me why the test failed.","answer":"I understand. I can give you more context.","criterion":"轉述本身不產生新提示"},
+    {"lead":"最後想確認，","question":"Who approved the payment?","answer":"Finance approved the payment.","criterion":"恢復直接提問，正確回答 Finance"}
+  ]
+}

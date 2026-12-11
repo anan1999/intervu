@@ -80,6 +80,10 @@ class Fixture(BaseHTTPRequestHandler):
             answer = json.dumps([{"question":"What did you design?", "id":0}])
         elif "Translate" in messages[0]["content"]:
             answer = "How did you measure latency?" if "utterance into English" in messages[0]["content"] else "你如何量測延遲？"
+            if messages[1]["content"]=="So 90% of all customer devices passed?":
+                answer="所以所有客戶裝置中有 90% 通過了嗎？"
+            if messages[1]["content"].startswith("I checked logs. It took 1.5 ms"):
+                answer="我查了紀錄。花了 1.5 毫秒，更正，我要再確認時間。"
         elif self.server.selected_fragments is not None:
             answer=json.dumps(self.server.selected_fragments if isinstance(self.server.selected_fragments,dict)
                               else {"fragments":self.server.selected_fragments,"next":"none"})
@@ -118,6 +122,7 @@ def main():
         core = Core(rt, tmp)
         try:
             core.call("config", provider="local", model="test", url=f"http://127.0.0.1:{server.server_port}/v1")
+            interview_context_pairs(core)
             prep = dict(resume="I designed a folding hinge.", job="Designer")
             cards = core.call("prepare", cards=True, **prep)
             assert cards["cards"][0] == {"question":"What did you design?", "quote":prep["resume"]}
@@ -256,6 +261,84 @@ def main():
         assert source["quote"] == resume[source["start"]:source["start"] + source["length"]]
         assert "\n" in source["quote"] and source["spoken"] == valid
         print("Unauthored delta, causal attribution and partial match rejected; multiline original citation persisted.")
+
+
+def interview_context_pairs(core):
+    def ask(cv, question, history=()):
+        meeting=core.call("start", resume=cv, job="Fictional validation role", desktopQuestions=True, realtime=True)
+        for i,(role,text) in enumerate(history):
+            core.call("segment",meeting=meeting,role=role,text=text,lang="en",ms=i*800,endMs=i*800+400)
+        ms=len(history)*800
+        turn=core.call("segment",meeting=meeting,role="interviewer",text=question,lang="en",ms=ms,endMs=ms+400)
+        identity=dict(meeting=meeting,turn=turn,attempt=1,revision=1)
+        assert core.call("questionState",**identity,questionId=turn,sourceTurns=[turn],text=question,ms=ms,end=ms+400,status="sent")
+        result=core.call("liveContext",**identity)
+        core.call("finish",meeting=meeting)
+        saved=core.call("get",meeting=meeting)["turns"]
+        assert [(r["role"],r["text"]) for r in saved[:-1]]==list(history)
+        if result["reply"]:
+            for src in result["reply"]["sources"]:
+                assert cv[src["start"]:src["start"]+src["length"]]==src["quote"]
+        return result
+
+    change="I changed the restart checklist."
+    check="I verified the checklist with a replay."
+    compound="What did you change, and how did you know it worked?"
+    assert ask(change+" "+check,compound)["reply"]["text"]==change+" "+check
+    assert "confirm how" in ask(change,compound)["reply"]["text"]
+    assert ask(change+" "+check,"What did you change?")["reply"]["text"]==change
+    question="So you signed off on production?"
+    cv="I ran the validation. The release lead signed off on production."
+    assert ask(cv,question)["reply"]["text"]=="The release lead signed off on production. I ran the validation."
+    assert ask("I signed off on production.",question)["reply"]["text"]=="I signed off on production."
+    assert not ask("I approved the production budget.",question)["reply"]["sources"]
+    cv="The release lead approved the pilot. Finance approved the payment."
+    history=[("interviewer","What about the pilot?"),("candidate","I ran validation."),("interviewer","And the payment?"),("candidate","I recommended delaying the payment.")]
+    assert ask(cv,"Going back to the pilot, who approved that?",history)["reply"]["text"]=="The release lead approved the pilot."
+    assert ask(cv,"Who approved it?",history)["reply"]["text"]=="Finance approved the payment."
+    assert "Which project" in ask(cv,"Who approved it?")["reply"]["text"]
+    for raw,expected in [("I approved it—sorry, I recommended it. Finance approved it.","I recommended it. Finance approved it."),
+                         ("I recommended it—sorry, I approved it.","I approved it.")]:
+        ctx=ask(cv,"How did you tell the customer?",[("candidate",raw)])
+        assert ctx["history"][-1]["text"]==expected
+    split=ask(cv,"How did you tell the customer?",[("candidate","I approved it."),("candidate","Sorry, I recommended it.")])
+    assert [r["text"] for r in split["history"]]==["I recommended it."]
+    decimal=ask(cv,"What did you compare?",[("candidate","I checked logs. It took 1.5 ms—sorry, I need to confirm the time.")])
+    assert decimal["history"][-1]["text"]=="I checked logs. I need to confirm the time."
+    clip="Why is my account locked?"
+    playback=ask(cv,"How would you handle that call?",[("reference",clip)])
+    assert [(r["role"],r["text"]) for r in playback["history"]]==[("reference",clip)]
+    personal="I know what the team did. What did you personally do?"
+    assert ask("The team built the dashboard. I wrote the checklist.",personal)["reply"]["text"]=="I wrote the checklist."
+    assert not ask("The team built the dashboard.",personal)["reply"]["sources"]
+    manage="Tell me about feedback you gave your direct reports."
+    cv="I gave feedback to a colleague about the handoff."
+    assert ask(cv,manage,[("candidate","I've never had any direct reports.")])["reply"]["text"]=="I haven't had direct reports. "+cv
+    assert "haven't had" not in ask(cv,manage)["reply"]["text"]
+    assert "I managed" in ask("I managed three direct reports.",manage)["reply"]["text"]
+    view="What would the other person say you got wrong?"
+    note="My colleague told me I invited support too late."
+    assert ask(note,view)["reply"]["text"]==note
+    note="Looking back, I should have invited support."
+    assert ask(note,view)["reply"]["text"]=="I can't speak for them. "+note
+    rate="So 90% of all customer devices passed?"
+    pilot="18 of 20 pilot devices passed."
+    answer=ask(pilot,rate)["reply"]
+    assert answer["text"]==pilot+" I don't have a fleet-wide pass rate in this record."
+    full="The fleet-wide pass rate was 85%."
+    assert ask(pilot+" "+full,rate)["reply"]["text"]==full
+    decision="I asked the operations lead to postpone a release after the backup failed."
+    assert ask(decision,"Describe a disagreement you had about a release.")["reply"]["text"]==decision
+    followup="Why did you take that position?"
+    assert ask(decision,followup,[("candidate","I disagreed after the backup failed.")])["reply"]["text"]==decision
+    assert ask(decision,followup,[("candidate","I disagreed about staffing.")])["reply"] is None
+    omission="I overlooked a network dependency during the review."
+    answer=ask(omission,"What would you do differently next time?")["reply"]
+    assert answer["text"].startswith("Next time, I would check the network dependency earlier.") and answer["sources"][0]["quote"]==omission
+    assert ask("I changed the timeout, which reduced delays by half.","What did you change?")["reply"] is None
+    assert not ask("I approved the release.","So you signed off on the release budget?")["reply"]["sources"]
+    wrapped="As a hypothetical example,\nI wrote the checklist."
+    assert ask(wrapped,personal)["reply"] is None
 
 
 if __name__ == "__main__":

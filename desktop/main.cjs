@@ -8,11 +8,12 @@ const python=path.join(runtime,"python","python.exe");
 const worker=path.join(content,"audio","worker.py");
 const rehearsal=require("./rehearsal.cjs");
 const {RealtimeHints}=require("./realtime.cjs");
-const {InterviewQuestions}=require("./interview-questions.cjs");
+const {InterviewQuestions,PlaybackIntervals}=require("./interview-questions.cjs");
 const {QuestionSession}=require("./question-session.cjs");
 const {authorizeText,authorizeRealtime}=require("./provider-policy.cjs");
 let questionSession=null;
 let captureOrigin=null;
+let playback;
 let voices={},voiceMic=null,manualQuestion=null;
 const audits=require("./realtime-audit.cjs");
 const practiceDir=()=>path.join(app.getPath("userData"),"rehearsals");
@@ -155,6 +156,7 @@ async function start(p){
     const cards=Array.isArray(p.cards)&&!transcriptOnly?p.cards.slice(0,50).filter(c=>typeof c?.quote==="string"&&c.quote.length<=240&&p.resume.includes(c.quote)&&typeof c.question==="string"&&c.question.length<=250):[];
     liveScreen={id,seq:0,events:new Map(),profile:{resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,cards},shared,demo:!!p.demo,transcriptOnly};
     captureOrigin=null;
+    playback=new PlaybackIntervals();
     if(connectionError)send({evt:"warning",meeting:id,message:connectionError+" · 逐字稿將繼續記錄，可從問題重試 / Transcript remains active; retry from the question."});
     const args=p.demo?["fixture","--fixture",path.join(content,"sample","turns.json")]:["live","--mic",String(p.mic),"--loop",String(p.loop)];
     args.push("--model",modelPath,"--them",shared?"auto":p.demo?"en":p.them,"--me",shared?"auto":p.demo?"zh":p.me);
@@ -177,7 +179,8 @@ async function start(p){
         }
         await reconnecting;
       }
-      if(!stream.confirmed(q))throw Error("本題未送出，可按重試。 / Question unavailable. Select retry.");
+      const context=await request("liveContext",{meeting:id,turn:q.turn,revision:q.revision,attempt:q.attempt});
+      if(!stream.confirmed(q,context))throw Error("本題未送出，可按重試。 / Question unavailable. Select retry.");
     }});
     questionSession=session;
     const recentSpeech=[];
@@ -197,6 +200,7 @@ async function start(p){
     const run=audio(args,v=>{
       if(id!==active)return;
       if(v.type==="ready"&&!p.demo)captureOrigin=performance.now()-(v.ms||0);
+      v=playback.classify(v,captureOrigin===null?v.ms:performance.now()-captureOrigin);
       if(v.type==="pcm"){stream?.audio(v);return;}
       if(v.type==="speechActivity"){
         stream?.activity(v);
@@ -238,6 +242,12 @@ async function stop(){
 }
 async function dispatch(op,p){
   switch(op){
+    case "playbackMode":{
+      if(!active||active!==p.meeting||ending||!liveScreen||liveScreen.shared||liveScreen.demo||captureOrigin===null||typeof p.enabled!=="boolean")throw Error("Wait for separate-channel capture to start.");
+      playback.set(p.enabled,performance.now()-captureOrigin);
+      liveScreen.reference=p.enabled;
+      return p.enabled;
+    }
     case "offlineBegin":{
       if(active||starting||ending||probe||practicing)throw Error("Finish the current session first.");
       practicing=true;

@@ -11,7 +11,7 @@ function markdown(doc,en=false,sections={}){
   const {meeting,turns=[],gaps=[],questions=[],cues=[],audit}=doc;
   const t=(zh,english)=>en?english:zh;
   const label=r=>r==="interviewer"?t("面試官","Interviewer"):r==="candidate"?
-    (["offline","practice"].includes(meeting.kind)?t("模擬應試者","Simulated candidate"):t("我","Me")):t("待辨識","Unassigned");
+    (["offline","practice"].includes(meeting.kind)?t("模擬應試者","Simulated candidate"):t("我","Me")):r==="reference"?t("播放素材","Reference playback"):t("待辨識","Unassigned");
   const stamp=ms=>[Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,"0")).join(":");
   const quote=s=>"> "+String(s).replace(/\r?\n/g,"\n> ");
   const version=q=>"#"+q.questionId+" · v"+(q.questionRevision??q.revision)+" · "+t("嘗試","attempt")+" "+q.attempt;

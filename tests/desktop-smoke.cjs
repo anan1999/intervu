@@ -28,6 +28,41 @@ async function poll(fn,limit=60000){
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
  await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(process.argv[4]==="behavioral"){
+   const assert=require('node:assert/strict');
+   const port=Number(process.argv[5]);
+   assert.ok(Number.isInteger(port)&&port>=1024&&port<=65535);
+   await ev("desk.invoke('saveConfig',"+JSON.stringify({provider:"local",url:"http://127.0.0.1:"+port+"/v1",model:"desk-local",grantOnly:true})+")");
+   await click("[data-action=profile]");
+   await poll(()=>ev("!!state.resume&&!!state.job&&!state.busy"));
+   await click('[data-panel=advanced] summary');
+   const set=(id,value,event="input")=>ev("(()=>{const el=document.getElementById("+JSON.stringify(id)+");el.value="+JSON.stringify(value)+";el.dispatchEvent(new Event("+JSON.stringify(event)+",{bubbles:true}));})()");
+   await set("practice-kind","behavioral");
+   assert.equal(await ev("document.querySelector('#behavioral-topic').options.length"),11);
+   await set("behavioral-topic","mistake");await set("self-rounds","4");
+   await click("[data-action=self-begin]");
+   await poll(()=>ev("!!document.querySelector('#personal-answer')&&!state.busy"));
+   const opening=await ev("selfSession.turns.at(-1)");
+   assert.equal(opening.topic,"mistake");
+   await set("locale","en","change");
+   assert.equal(await ev("document.getElementById('view').innerText.includes('Behavioral question')"),true);
+   const answer="I sent an untested migration to the night shift. I asked the shift lead to pause it and ran a rollback drill.";
+   await set("personal-answer",answer);await click("[data-action=self-confirm]");
+   await poll(async()=>{
+      if(await ev("!state.busy && selfSession.round===1 && !!document.getElementById('notice').textContent.trim()"))throw Error(await ev("document.getElementById('notice').textContent"));
+      return ev("!state.busy && selfSession.round===2");
+   },90000);
+   const follow=await ev("selfSession.turns.at(-1)");
+   assert.ok(follow.anchor&&answer.includes(follow.anchor));assert.ok(follow.text&&follow.translation);
+   assert.match(follow.text,/\?$/u);assert.match(follow.translation,/[？?]$/u);assert.ok(!answer.includes(follow.text));
+   await set("personal-answer","The rollback drill let the shift lead check the recovery steps.");await click("[data-action=self-confirm]");
+   await poll(()=>ev("!state.busy && selfSession.round===3"));
+   const next=await ev("selfSession.turns.at(-1)");
+   assert.ok(next.topic&&next.topic!==opening.topic);assert.deepEqual(errors,[]);
+   fs.writeFileSync(out,JSON.stringify({opening,answer,follow,next},null,2));
+   console.log("PASS selected behavioral topic, bilingual UI, real local follow-up and next topic.");
+   await cmd("Page.close");ws.close();return;
+ }
  if(upgradeMode){
    const assert=require('node:assert/strict');
    const version=JSON.parse(fs.readFileSync(path.join(path.dirname(exe),'resources/app/package.json'),'utf8')).version;

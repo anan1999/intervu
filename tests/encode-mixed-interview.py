@@ -27,8 +27,7 @@ def read_clip(file):
 def encode(folder, output):
     trace = json.loads((folder / "trace.json").read_text("utf-8"))
     scene = json.loads((folder / "scene.json").read_text("utf-8"))
-    score = json.loads((folder / "score.json").read_text("utf-8"))
-    assert len(score["rounds"]) == 8
+    assert {clip["q"] for clip in scene["clips"] if clip["role"] == "interviewer"} == set(range(1, 9))
     marks = {e["seq"]: e for e in trace["events"] if e.get("type") == "reference" and e["mark"] == "start"}
     assert len(marks) == len(scene["clips"])
     frames = trace["frames"]

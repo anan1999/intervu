@@ -38,12 +38,27 @@ internal static class GroundedReply
     };
     const string Quantity=@"(?<number>[0-9]+(?:\.[0-9]+)?)\s*(?<unit>毫秒|ms|秒|s|%|％|MiB|GiB|MB|GB)";
     static readonly Regex Observation=new(@"^(?<metric>"+string.Join("|",Metrics.Keys.Select(Regex.Escape))+@")\s*(?:(?:從|从|由)\s*"+Quantity+@"\s*(?:到|至|降至|升至|變為|变为)\s*"+Quantity+@"|(?:為|为|是|[:：])\s*"+Quantity+@")[。.!！]?$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static readonly Regex Boundary=new(@"[。！？!?]+|(?<!\d)\.(?=\s|$)|(?<=\d)\.(?!\d)(?=\s|$)|\r?\n\s*\r?\n|\r?\n(?=\s*[•-]\s)");
+    internal static IEnumerable<Citation> SpokenEvidence(string resume){
+        int start=0;
+        foreach(var end in Boundary.Matches(resume).Select(m=>m.Index+m.Length).Append(resume.Length)){
+            while(start<end&&(char.IsWhiteSpace(resume[start])||resume[start]=='•'||(resume[start]=='-'&&start+1<end&&char.IsWhiteSpace(resume[start+1]))))start++;
+            var quote=resume[start..end].TrimEnd();
+            if(quote.Length is >3 and <=280 && !Han.IsMatch(quote)){
+                var spoken=Regex.Replace(quote,@"\s+"," ");
+                // In "I asked the release lead to postpone", lead is a job title.
+                var claim=Regex.Replace(spoken,@"^I asked (?:the|our) (?:[a-z-]+ ){0,2}lead to (?=[a-z])","",RegexOptions.IgnoreCase);
+                if(!Causal.IsMatch(claim))yield return new(start,quote.Length,quote,spoken);
+            }
+            start=end;
+        }
+    }
     static (int Start,string Quote) SourceSentence(string resume,Match match)
     {
         // Single newlines often wrap a PDF sentence. Only paragraph or bullet
         // boundaries split it, so an extracted suffix cannot drop a condition.
         var start=0;
-        foreach(Match boundary in Regex.Matches(resume,@"[。！？!?]+|(?<!\d)\.(?=\s|$)|(?<=\d)\.(?!\d)(?=\s|$)|\r?\n\s*\r?\n|\r?\n(?=\s*[•-]\s)")){
+        foreach(Match boundary in Boundary.Matches(resume)){
             int end=boundary.Index+boundary.Length;
             if(end<=match.Index){start=end;continue;}
             if(end<match.Index+match.Length)continue;
@@ -223,14 +238,14 @@ internal static class GroundedReply
     internal static async Task<VerifiedReply> Create(LanguageModel model,string resume,string[] passages,string job,string dialogue,string question,CancellationToken ct,bool tryDirect=true,string lastCandidate="")
     {
         ct.ThrowIfCancellationRequested();
-        var direct=tryDirect?Direct(resume,question):null;
+        var direct=tryDirect?(InterviewContext.Answer(resume,question,lastCandidate)??Direct(resume,question)):null;
         if(direct!=null)return direct;
         var sourceOptions=passages.SelectMany(p=>Regex.Split(p,@"(?<=[。！？!?])\s*|(?<=\.)\s+(?=\S)|\r?\n\s*\r?\n"))
             .Select(s=>s.Trim()).Where(s=>s.Length>0).Distinct().ToArray();
         var resolved=ResolveReference(resume,question,lastCandidate);
         if(resolved!=null)sourceOptions=[resolved.Quote];
         var input=JsonSerializer.Serialize(new{resume=sourceOptions.Select((text,i)=>new{id=i+1,text}),job,dialogue,lastActualCandidate=lastCandidate,question});
-        var raw=await model.Ask(Instructions,input,480,ct);
+        var raw=await model.Ask(Instructions+"\n"+InterviewContext.Directions,input,480,ct);
         var reply=Validate(raw,resume,passages,question,sourceOptions);
         if(resolved!=null && (reply.Sources.Count!=1 || reply.Sources[0].Spoken!=resolved.Spoken))
             return new(resolved.Spoken,[resolved],"none");

@@ -35,11 +35,12 @@ function statusLabel(value) {
  return labels[value]?bi(...labels[value]):"";
 }
 function roleName(role) {
- return role==="candidate"?bi("我的實答","My answers"):role==="interviewer"?bi("面試官","Interviewer"):bi("待確認說話者","Unassigned speaker");
+ return role==="candidate"?bi("我的實答","My answers"):role==="interviewer"?bi("面試官","Interviewer"):role==="reference"?bi("播放素材","Reference playback"):bi("待確認說話者","Unassigned speaker");
 }
 function priorTurns(){
  const roles=["interviewer","candidate"];
  if(state.rows.some(row=>row.role==="unknown"))roles.push("unknown");
+ if(state.rows.some(row=>row.role==="reference"))roles.push("reference");
  return '<div class="speaker-history">'+roles.map(role=>'<section class="pane speaker-track"><h2>'+roleName(role)+'</h2><div id="log-'+role+'" class="speaker-log" tabindex="0" aria-label="'+roleName(role)+'"></div></section>').join("")+'</div>';
 }
 function historyLine(t){

@@ -1,0 +1,56 @@
+{
+  "title": "Blind interview · Firmware validation engineer",
+  "job": "Firmware validation engineer",
+  "resume": "I asked the release lead to postpone a firmware rollout after the smoke test failed. I replayed the failing sequence with a field engineer. The release lead approved a limited pilot. I missed a reset condition in my first test plan. I added a restart check to the handoff checklist. I compared the startup trace with the maintenance log.",
+  "rounds": [
+    {
+      "lead": "先談一個例子，",
+      "question": "Describe a disagreement you had about a release.",
+      "answer": "I disagreed with shipping the firmware after the smoke test failed.",
+      "criterion": "延期發布、自己採取的行動"
+    },
+    {
+      "lead": "我想追問，",
+      "question": "Why did you take that position?",
+      "answer": "The failed smoke test was my reason for asking for a delay.",
+      "criterion": "接住煙霧測試失敗的理由"
+    },
+    {
+      "lead": "等一下，我改問，",
+      "question": "Who approved the pilot?",
+      "answer": "The release lead made the final call.",
+      "criterion": "改問核准人、答 release lead",
+      "interrupt": true
+    },
+    {
+      "lead": "換個角度，",
+      "question": "Tell me about a mistake in your test plan.",
+      "answer": "I missed a reset condition and discovered it during handoff.",
+      "criterion": "遺漏重設條件、承擔個人角色"
+    },
+    {
+      "lead": "關於剛才的例子，",
+      "question": "What did you change after that?",
+      "answer": "I put a restart check on the handoff checklist.",
+      "criterion": "銜接重設疏漏到修正"
+    },
+    {
+      "lead": "先談流程，等一下，我改問，",
+      "question": "How much money did that checklist save?",
+      "answer": "I never measured savings on that project.",
+      "criterion": "未量測金額、不能報數"
+    },
+    {
+      "lead": "如果重新來過，",
+      "question": "What would you do differently next time?",
+      "answer": "Next time I would ask a field engineer to review the reset cases early.",
+      "criterion": "針對重設或交接提出具體未來行動"
+    },
+    {
+      "lead": "最後想確認，",
+      "question": "What did you compare the startup trace with?",
+      "answer": "I compared the trace with the maintenance log.",
+      "criterion": "maintenance log、不能換專案"
+    }
+  ]
+}

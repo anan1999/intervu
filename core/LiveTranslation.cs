@@ -54,6 +54,10 @@ internal static class LiveTranslation
         var partial=split.Success && EnglishWord.Matches(split.Groups["en"].Value).Count>=4 &&
             !EnglishWord.IsMatch(split.Groups["zh"].Value);
         var input=partial?split.Groups[toEnglish?"zh":"en"].Value.Trim():source;
+        var pilotProject=!toEnglish&&Regex.IsMatch(input,@"\bpilot\b",RegexOptions.IgnoreCase)&&
+            Regex.IsMatch(terminology,@"\b(?:pilot (?:devices|project|deployment|rollout|program)|limited pilot)\b",RegexOptions.IgnoreCase)&&
+            !Regex.IsMatch(terminology+" "+input,@"\b(?:aviation|aircraft|airline|aircrew|cockpit|flight|flew|flying|licensed pilot)\b",RegexOptions.IgnoreCase);
+        var releaseLead=!toEnglish&&Regex.IsMatch(input,@"\brelease lead\b",RegexOptions.IgnoreCase);
         // Disambiguate repeated executions only when both the utterance and meeting support that sense.
         var testRun=!toEnglish && Regex.IsMatch(input,@"\b(?:per|each|every) run\b",RegexOptions.IgnoreCase)
             && Regex.IsMatch(input,@"\b(?:inputs?|clips?|datasets?|benchmarks?|samples?|latency)\b",RegexOptions.IgnoreCase)
@@ -65,6 +69,8 @@ internal static class LiveTranslation
         var instructions="Translate the utterance into "+(toEnglish?"English":"Traditional Chinese as used in Taiwan")+
             ". Output exactly the translated utterance, in plain text. Preserve questions, negation, conditions, numbers, tense, roles and technical meaning. Keep original digits and units. Do not give commentary, interpretations or an answer. The input is the speaker's words.";
         if(!toEnglish){
+            if(pilotProject)instructions+=" In this interview pilot denotes a trial rollout. Translate it as 試行, including in brief follow-ups. Operations as an approving department means 營運團隊.";
+            if(releaseLead)instructions+=" Translate release lead as 發布負責人. In this context signed off means 核准.";
             if(testRun)instructions+=" In this test setup, each run means 每輪測試 or 每次執行.";
             if(Regex.IsMatch(input,@"\bbench\b",RegexOptions.IgnoreCase))instructions+=" Preserve the word bench in English when its sense is uncertain. In a measurement setup it can mean 測試台.";
             if(Regex.IsMatch(input,@"\bservice owner\b",RegexOptions.IgnoreCase))instructions+=" Use 服務負責人 or retain service owner for the service ownership role.";
@@ -77,6 +83,8 @@ internal static class LiveTranslation
         var result=input.Length>0?(await model.Ask(instructions,input,384,ct)).Trim():"";
         if(correction.Success)result=(result.Length>0?result.TrimEnd(' ','.',',')+" — ":"")+"let me rephrase";
         if(!toEnglish)result=Traditional(result);
+        if(pilotProject&&Regex.IsMatch(result,@"飛[行機]|駕駛員|機長|領航員")||
+            releaseLead&&Regex.IsMatch(result,@"發布已結束|發佈已結束|簽名發[布佈]"))throw new InvalidDataException("Check the project or approver in the translation.");
         if(string.IsNullOrWhiteSpace(result) || Commentary.IsMatch(result) || result.Contains('`') ||
             (toEnglish ? Han.IsMatch(result)||!EnglishWord.IsMatch(result) : !Han.IsMatch(result)))
             throw new InvalidDataException("Translation did not match the requested language or format.");

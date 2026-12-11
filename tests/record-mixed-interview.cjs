@@ -4,7 +4,8 @@
 // local HTTP model, grounding, and the foreground Desk renderer run normally.
 const {app,BrowserWindow}=require("electron");
 const cp=require("node:child_process"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),readline=require("node:readline"),http=require("node:http");
-const root=path.resolve(__dirname,".."),out=path.resolve(process.argv[2]),scene=require("./mixed-interview.json");
+const root=path.resolve(__dirname,".."),out=path.resolve(process.argv[2]);
+const scene=process.argv[6]?JSON.parse(fs.readFileSync(path.resolve(process.argv[6]),"utf8")):require("./mixed-interview.json");
 const port=Number(process.argv[3]),corpus=process.argv[4],coreDir=process.argv[5];
 if(!Number.isInteger(port)||port<1024||port>65535||fs.existsSync(out))throw Error("Specify a new output folder and local inference port");
 fs.mkdirSync(out,{recursive:true});fs.mkdirSync(path.join(out,"frames"));
@@ -22,7 +23,7 @@ for(const [i,r] of scene.rounds.entries()){
   clip(null,"candidate","en",r.answer,3700);
 }
 const manifest=path.join(out,"scene.json");fs.writeFileSync(manifest,JSON.stringify({language:"auto",clips}));
-if(corpus){
+if(corpus&&corpus!=="-"){
   const previous=JSON.parse(fs.readFileSync(path.join(corpus,"scene.json"),"utf8")).clips;
   for(const c of clips){
     const orig=previous[c.seq];
@@ -94,7 +95,7 @@ async function record(win){
   await new Promise((resolve,reject)=>{proxy.once("error",reject);proxy.listen(0,"127.0.0.1",resolve)});
   const cfg={provider:"local",url:"http://127.0.0.1:"+proxy.address().port+"/v1",model:"desk-local",grantOnly:true,realtime:false};
   await run("desk.invoke('saveConfig',"+JSON.stringify(cfg)+")");
-  const prep={title:scene.title,resume:scene.rounds.map(r=>r.evidence).join("\n"),job:scene.job,them:"auto",me:"auto"};
+  const prep={title:scene.title,resume:scene.resume??scene.rounds.map(r=>r.evidence).join("\n"),job:scene.job,them:"auto",me:"auto"};
   await run("Object.assign(state,"+JSON.stringify(prep)+");desk.invoke('config').then(c=>{state.config=c;return start(false)})");
   let last=null,file="",trace;
   const start=now(),deadline=start+310000;

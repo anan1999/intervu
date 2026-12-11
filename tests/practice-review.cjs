@@ -4,6 +4,18 @@ const {retry,finalReport,markdown}=require('../desktop/practice-review.cjs');
 const turn={id:2,role:'candidate',text:'I deleted the first record without checking conflicts.'};
 const issue={turnId:2,quote:'without checking conflicts',reasonEn:'Data loss risk.',reasonZh:'可能遺失資料。'};
 const card=(text,n=15,criticalIssues=[])=>({criticalIssues,criteria:['relevance','specificity','reasoning','clarity'].map(key=>({key,score:n,turnId:2,quote:text,reasonEn:'Evidence.',reasonZh:'依據。',improveEn:'Check conflicts.',improveZh:'核對衝突。'}))});
+test('behavioral scores resolve real sentences, reject mismatched turns and preserve the reasoning cap',()=>{
+ const second={id:4,role:'candidate',text:'I paused the batch.'};
+ const rows=[{id:1,turnId:2,text:turn.text},{id:2,turnId:4,text:second.text}];
+ const feedback={sentenceId:1,reasonEn:'Risk.',reasonZh:'有風險。',improveEn:'Check.',improveZh:'核對。'};
+ const scores={relevance:19,specificity:18,reasoning:21,clarity:18};
+ const overallByCriterion=Object.fromEntries(Object.entries(scores).map(([k,score])=>[k,{...feedback,score}]));
+ const byAnswerTurn={2:{...feedback,scores,critical:true},4:{...feedback,sentenceId:2,scores,critical:false}};
+ const report=()=>finalReport(JSON.stringify({overallByCriterion,byAnswerTurn}),[turn,second],rows);
+ assert.equal(report().criteria.find(c=>c.key==='reasoning').score,10);
+ assert.equal(report().perQuestion[1].quote,second.text);
+ byAnswerTurn[4].sentenceId=1;assert.throws(report,/evidence/i);
+});
 test('Each question requires real evidence; critical issues limit reasoning and total',()=>{
  const v={...card(turn.text,20,[issue]),perQuestion:[{turnId:2,scores:{relevance:20,specificity:20,reasoning:20,clarity:20},quote:turn.text,reasonEn:'Risk.',reasonZh:'有風險。',improveEn:'Check.',improveZh:'核對。',criticalIssues:[issue]}]};
  const r=finalReport(JSON.stringify(v),[turn]);assert.equal(r.total,70);assert.equal(r.perQuestion[0].total,70);assert.equal(r.criteria[2].score,10);

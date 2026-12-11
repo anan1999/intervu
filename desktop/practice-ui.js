@@ -22,17 +22,22 @@ async function speakQuestion(){
 }
 const answerKey=d=>"desk-answer-"+d.uuid+"-"+d.round;
 function practiceEntry(){
+ const behavioral=(selfSession?.kind??(selfSession?"general":state.practiceKind))==="behavioral";
+ const startTopic=selfSession?.topicOrder?.[0]??state.startTopic;
+ const disabled=selfSession?" disabled":"";
  return pane(bi("AI 模擬面試與評分","AI mock interview and scoring"),
  '<p>'+bi("依履歷和職缺出題。打字或錄音後，可先修改，再把定稿送給選定的模型。錄音只存於這台電腦。完成後會依切題度、具體程度、思考判斷與表達清晰度評分，各 25 分，並引用你的回答提出改善建議。","Practise with questions based on your résumé and role. Type or record, edit your answer, then send the confirmed text to your selected provider. Audio stays on this computer. Finish to receive a score for relevance, specificity, reasoning and clarity (25 points each), with evidence and improvements.")+'</p>'+
  '<p><label for="self-rounds">'+bi("題數","Number of questions")+'</label> <select id="self-rounds"'+(selfSession?' disabled':'')+'>'+
  [2,4,8,12,20].map(n=>'<option value="'+n+'" '+(n===(selfSession?selfSession.targetRounds||2:state.selfRounds||8)?'selected':'')+'>'+n+'</option>').join("")+'</select></p>'+
+ '<p><label for="practice-kind">'+bi("題型","Interview type")+'</label> <select id="practice-kind"'+disabled+'><option value="general">'+bi("履歷與職缺","Résumé and role")+'</option><option value="behavioral"'+(behavioral?' selected':'')+'>'+bi("行為面試","Behavioral interview")+'</option></select></p>'+
+ (behavioral?'<p><label for="behavioral-topic">'+bi("起始主題","Starting topic")+'</label> <select id="behavioral-topic"'+disabled+'><option value="">'+bi("隨機選題","Random topic")+'</option>'+behavioralQuestions.map(q=>'<option value="'+q.id+'"'+(q.id===startTopic?' selected':'')+'>'+esc(bi(q.zh,q.en))+'</option>').join("")+'</select></p><p class="muted">'+bi("每個主題先談一次實際經驗，再依你的回答追問一題。","Each topic starts with a real experience, followed by one question about your answer.")+'</p>':'')+
  voiceControls()+btn("self-begin",selfSession?bi("繼續上次練習","Resume practice"):bi("開始 AI 面試","Start AI interview"),true));
 }
 function selfPage(){
  const d=selfSession,q=d.turns.at(-1),total=d.targetRounds||2,final=d.round>=total;
  const answer=localStorage.getItem(answerKey(d))??d.recording?.raw??"";
  return head(bi("自己作答","Answer practice"),bi("第 "+d.round+" 題，共 "+total+" 題","Question "+d.round+" of "+total))+
- pane(d.round===1?bi("面試官提問","Opening question"):bi("根據你的回答追問","Follow-up on your answer"),
+ pane(q.topic?bi("行為面試題","Behavioral question"):d.round===1?bi("面試官提問","Opening question"):bi("根據你的回答追問","Follow-up on your answer"),
  '<h3>'+esc(interviewLanguage==="en"?q.text:q.translation)+'</h3><details><summary>'+bi("另一種語言","Other language")+'</summary>'+esc(interviewLanguage==="en"?q.translation:q.text)+'</details>'+
  (q.anchor?'<blockquote>'+esc(q.anchor)+'</blockquote>':'')+voiceControls(true))+
  pane(bi("我的回答","My answer"),'<label for="personal-answer">'+bi("可打字，也可先錄音再修改辨識稿","Type your answer or record and edit the transcript")+'</label><textarea id="personal-answer" maxlength="6000">'+esc(answer)+'</textarea>'+
@@ -125,7 +130,7 @@ async function selfAction(a){
  if(a==="self-speak"){await speakQuestion();return;}
  if(a==="self-begin"){
    status(bi("正在開啟練習…","Opening practice…"));
-   const targetRounds=Number($("self-rounds")?.value)||state.selfRounds||8;state.selfRounds=targetRounds;selfSession=await call("selfBegin",{resume:state.resume,job:state.job,title:state.title.trim()||($("role")?.selectedOptions[0]?.textContent),targetRounds});
+   const targetRounds=Number($("self-rounds")?.value)||state.selfRounds||8;state.selfRounds=targetRounds;selfSession=await call("selfBegin",{resume:state.resume,job:state.job,title:state.title.trim()||($("role")?.selectedOptions[0]?.textContent),targetRounds,kind:$("practice-kind")?.value,topic:$("behavioral-topic")?.value});
    await page("self");status(bi("輪到你作答","Your turn"));if(autoVoice)await speakQuestion();return;
  }
  if(a==="self-record"){await recordAnswer();return;}
@@ -145,6 +150,8 @@ async function selfAction(a){
  }else{selfSession=next;render();status(bi("輪到你作答","Your turn"));if(autoVoice)await speakQuestion();}
 }
 document.addEventListener("input",e=>{if(e.target.id==="interview-language"){stopQuestionVoice();interviewLanguage=e.target.value==="en"?"en":"zh";localStorage.setItem("desk-interview-language",interviewLanguage);render();}if(e.target.id==="auto-voice"){autoVoice=e.target.checked;localStorage.setItem("desk-auto-voice",String(autoVoice));if(!autoVoice)stopQuestionVoice();}if(e.target.dataset.retryTurn&&state.review)localStorage.setItem(retryKey(state.review.meeting.id,Number(e.target.dataset.retryTurn)),e.target.value);if(e.target.id==="self-rounds")state.selfRounds=Number(e.target.value)||8;
+ if(e.target.id==="practice-kind"){state.practiceKind=e.target.value;render();}
+ if(e.target.id==="behavioral-topic")state.startTopic=e.target.value;
  if(e.target.id==="personal-answer"&&selfSession)localStorage.setItem(answerKey(selfSession),e.target.value);
  if(e.target.id==="record-lang")state.recordLang=e.target.value;
 });

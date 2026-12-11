@@ -1,7 +1,8 @@
 "use strict";
 const fs=require("node:fs/promises");
 const path=require("node:path");
-const {randomUUID}=require("node:crypto");
+const {randomUUID,randomInt}=require("node:crypto");
+const behavioralQuestions=require("./behavioral-questions.js");
 const {translateQuestion}=require("./question-consistency.cjs");
 
 function sentences(turns){
@@ -17,6 +18,35 @@ function sentences(turns){
   return rows;
 }
 function rounds(v){return [2,4,8,12,20].includes(v)?v:2;}
+function behavioralOrder(start){
+  const ids=behavioralQuestions.map(q=>q.id);
+  for(let i=ids.length-1;i>0;i--){
+    const j=randomInt(i+1);
+    [ids[i],ids[j]]=[ids[j],ids[i]];
+  }
+  if(ids.includes(start))return [start,...ids.filter(id=>id!==start)];
+  return ids;
+}
+function behavioralStem(id){
+  const item=behavioralQuestions.find(q=>q.id===id);
+  return {text:item.question,translation:item.translation,intent:"past",topic:id};
+}
+const behavioralProbes={
+  decision:["What led you to that choice?","你做這個選擇時，主要考慮了什麼？"],
+  alternative:["What other option, if any, did you consider at that point?","你當時還考慮過其他做法嗎？"],
+  ownership:["Which part of that example was your own responsibility?","在你剛才舉的例子中，哪一部分是你自己負責的？"],
+  outcome:["What did you observe afterward, and what is still uncertain?","後來你實際觀察到了什麼？還有哪些事無法確定？"],
+  reflection:["Looking back at that example, what would you keep or change?","回頭看剛才的例子，你會保留或改變哪個做法？"],
+  hypothetical:["If you tried that approach, what would you check first?","如果試行這個做法，你會先確認什麼？"]
+};
+function behavioralFollow(reply,rows){
+  const choice=selection(reply,rows,["probe"]);
+  if(!Object.hasOwn(behavioralProbes,choice.probe))throw Error("Invalid behavioral follow-up.");
+  const planning=/\b(?:i|we) (?:would|could|will|plan to)|假如|如果|我會|我会|我打算/iu.test(choice.quote);
+  const probe=planning?"hypothetical":choice.probe;
+  const [text,translation]=behavioralProbes[probe];
+  return {text,translation,anchor:choice.quote,intent:["hypothetical","reflection"].includes(probe)?"hypothetical":"past"};
+}
 const criteria=["relevance","specificity","reasoning","clarity"];
 function scoreMarkdown(score,en=false){
  if(!score)return "";
@@ -56,9 +86,14 @@ async function handle(op,p,{root,request,model,audio,modelPath,synthesize=requir
   if(op==="selfBegin"){
     if(d)return d;
     if([p.resume,p.job].some(s=>typeof s!=="string"||!s.trim()||s.length>100000))throw Error("請先匯入履歷並選擇職缺。");
-    const text=await request("rehearseQuestion",{resume:p.resume,job:p.job,model});
-    const translated=await translateQuestion(request,text,model);
-    d={uuid:randomUUID(),title:p.title||"Interview",resume:p.resume,job:p.job,at:new Date().toISOString(),round:1,targetRounds:rounds(p.targetRounds),turns:[{id:1,ms:0,role:"interviewer",text,...translated}]};
+    const order=p.kind==="behavioral"?behavioralOrder(p.topic):null;
+    let first;
+    if(order)first=behavioralStem(order[0]);
+    else{
+      const text=await request("rehearseQuestion",{resume:p.resume,job:p.job,model});
+      first={text,...await translateQuestion(request,text,model)};
+    }
+    d={uuid:randomUUID(),title:p.title||"Interview",resume:p.resume,job:p.job,at:new Date().toISOString(),round:1,targetRounds:rounds(p.targetRounds),...(order?{kind:"behavioral",topicOrder:order}:{}),turns:[{id:1,ms:0,role:"interviewer",...first}]};
     await save(d);return d;
   }
   if(!d||p.uuid!==d.uuid||p.round!==d.round)throw Error("This practice round has changed. Reopen it.");
@@ -96,15 +131,26 @@ async function handle(op,p,{root,request,model,audio,modelPath,synthesize=requir
   const turns=[...d.turns,turn],final=d.round>=rounds(d.targetRounds);
   const rows=final?sentences(turns):sentences([turn]);
   const questions=turns.filter(t=>t.role==="interviewer").map(t=>({answerTurnId:t.id+1,question:t.text,translation:t.translation,intent:t.intent}));
-  const response=await request(final?"candidateCoach":"candidateFollow",{model,evidence:{resume:d.resume||"",job:d.job||"",questions,sentences:rows,dialogue:turns.map(({id,role,text})=>({id,role,text}))}});
+  const newTopic=!final&&d.kind==="behavioral"&&d.round%2===0;
+  const response=newTopic?null:await request(final?"candidateCoach":"candidateFollow",{model,kind:d.kind,evidence:{resume:d.resume||"",job:d.job||"",questions,sentences:rows,dialogue:turns.map(({id,role,text})=>({id,role,text}))}});
   if(!final){
-    const pick=selection(response,rows,["en"]);
-    const translated=await translateQuestion(request,pick.en,model);
-    turns.push({id:turn.id+1,role:"interviewer",ms:Math.max(ms+1,Date.now()-Date.parse(d.at)),text:pick.en,...translated,anchor:pick.quote});
+    let next;
+    if(newTopic)next=behavioralStem(d.topicOrder[d.round/2]);
+    else if(d.kind==="behavioral")next=behavioralFollow(response,rows);
+    else{
+      const pick=selection(response,rows,["en"]);
+      next={text:pick.en,...await translateQuestion(request,pick.en,model),anchor:pick.quote};
+    }
+    turns.push({id:turn.id+1,role:"interviewer",ms:Math.max(ms+1,Date.now()-Date.parse(d.at)),...next});
     d={...d,round:d.round+1,turns,recording:null};await save(d);return d;
   }
   const coach=selection(response,rows,["reasonEn","reasonZh","drillEn","drillZh"]);
-  const score=require("./practice-review.cjs").finalReport(await request("candidateScore",{model,evidence:{resume:d.resume||"",job:d.job||"",turns:turns.map(({id,role,text,translation,intent})=>({id,role,text,translation,intent}))}}),turns);
+  // A long answer with no punctuation still needs a selectable, verbatim quote
+  // that fits the scorecard's 1,600 UTF-16 code unit limit.
+  const scoreRows=d.kind==="behavioral"?rows.flatMap(row=>row.text.match(/[\s\S]{1,800}/gu)
+    .filter(part=>part.trim()).map(text=>({turnId:row.turnId,text}))).map((row,i)=>({...row,id:i+1})):null;
+  const scoreReply=await request("candidateScore",{model,kind:d.kind,evidence:{resume:d.resume||"",job:d.job||"",...(scoreRows?{sentences:scoreRows}:{}),turns:turns.map(({id,role,text,translation,intent})=>({id,role,text,translation,intent}))}});
+  const score=require("./practice-review.cjs").finalReport(scoreReply,turns,scoreRows);
   const index={id:"practice:"+d.uuid,kind:"self",title:d.title,status:"saved",at:d.at};
   const meeting={...index,resume:d.resume||"",job:d.job||"",coach,score,summary:coach.quote+"\n"+coach.reasonZh+"\n"+coach.drillZh};
   await fs.writeFile(path.join(folder,"index.json"),JSON.stringify(index));

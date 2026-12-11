@@ -57,6 +57,31 @@ class Quality(unittest.TestCase):
         model.probability=.35
         self.assertEqual(worker.recover_question_tail(model,signal,"就前一次討論",""),"就前一次討論")
 
+    def test_declarative_confirmation_requires_independent_agreement(self):
+        import numpy as np
+        signal=np.r_[np.full(16000,.04),np.zeros(2400),np.full(20000,.05)]
+        class Model:
+            def transcribe(self,audio,**kwargs):
+                return [types.SimpleNamespace(text="So you signed off on production.",avg_logprob=-.3,no_speech_prob=.1)],None
+        prefix="先去任一下"
+        stream="先確認一下 SO YOU SIGNED OFF ON PRODUCTION"
+        self.assertEqual(worker.recover_question_tail(Model(),signal,prefix,stream),"先確認一下 So you signed off on production?")
+        for alt in [stream.replace("PRODUCTION","BUDGET"),stream.replace("先確認一下","所以")]:
+            self.assertEqual(worker.recover_question_tail(Model(),signal,prefix,alt),prefix)
+
+    def test_reported_speech_without_stream_tokens_requires_acoustic_language_confidence(self):
+        import numpy as np
+        signal=np.r_[np.full(16000,.04),np.zeros(2400),np.full(20000,.05)]
+        class Model:
+            probability=.9
+            def transcribe(self,audio,**kwargs):
+                return [types.SimpleNamespace(text="My manager asked me why it failed.",avg_logprob=-.3,no_speech_prob=.1)],types.SimpleNamespace(language="en",language_probability=self.probability)
+        prefix="先聽當時的原話"
+        model=Model()
+        self.assertEqual(worker.recover_question_tail(model,signal,prefix,prefix),prefix+" My manager asked me why it failed.")
+        model.probability=.3
+        self.assertEqual(worker.recover_question_tail(model,signal,prefix,prefix),prefix)
+
     def test_repetition(self):
         self.assertTrue(worker.repetitive_transcript('這次是什麼時候我都想到'*12))
         self.assertTrue(worker.repetitive_transcript('Thank you for watching. '*20))

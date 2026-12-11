@@ -23,8 +23,23 @@ function questionScore(v,turn){
  const scores=Object.fromEntries(keys.map(k=>[k,v.scores[k]]));if(criticalIssues.length)scores.reasoning=Math.min(scores.reasoning,10);
  return {turnId:turn.id,scores,total:Object.values(scores).reduce((a,b)=>a+b,0),quote:v.quote,reasonEn:v.reasonEn,reasonZh:v.reasonZh,improveEn:v.improveEn,improveZh:v.improveZh,criticalIssues};
 }
-function finalReport(reply,turns){
- const v=json(reply),candidates=turns.filter(t=>t.role==="candidate");
+function finalReport(reply,turns,sentences=null){
+ let v=json(reply);
+ const candidates=turns.filter(t=>t.role==="candidate");
+ if(sentences&&v?.overallByCriterion&&v?.byAnswerTurn){
+   const resolve=(item,turnId)=>{
+     const source=sentences.find(s=>s.id===item?.sentenceId);
+     if(!source||(turnId!==undefined&&source.turnId!==turnId))throw Error("Invalid behavioral score evidence.");
+     return {...item,turnId:source.turnId,quote:source.text};
+   };
+   const criteria=keys.map(key=>({...resolve(v.overallByCriterion[key]),key}));
+   const perQuestion=candidates.map(t=>{
+     const item=resolve(v.byAnswerTurn[t.id],t.id);
+     if(typeof item.critical!=="boolean")throw Error("Invalid behavioral critical issue.");
+     return {...item,criticalIssues:item.critical?[{turnId:t.id,quote:item.quote,reasonEn:item.reasonEn,reasonZh:item.reasonZh}]:[]};
+   });
+   v={criteria,perQuestion,criticalIssues:[]};reply=JSON.stringify(v);
+ }
  const overallIssues=issues(v.criticalIssues,turns);
  if(!Array.isArray(v.perQuestion)||v.perQuestion.length!==candidates.length)throw Error("逐題評分尚未完成，請重試 / Missing question scores.");
  const perQuestion=candidates.map(t=>{const rows=v.perQuestion.filter(x=>x?.turnId===t.id);if(rows.length!==1)throw Error("Duplicate or missing answer score.");const item=questionScore(rows[0],t);const extra=overallIssues.filter(i=>i.turnId===t.id&&!item.criticalIssues.some(x=>x.quote===i.quote));return questionScore({...item,criticalIssues:[...item.criticalIssues,...extra]},t);});

@@ -9,6 +9,7 @@ public sealed class LanguageModel
 {
     private static readonly HttpClient Client=new(new HttpClientHandler { AllowAutoRedirect=false }) { Timeout=TimeSpan.FromMinutes(3) };
     private readonly Uri? endpoint;
+    public bool IsLocal => endpoint?.IsLoopback==true;
     private readonly bool codex;
     private readonly string model,key,effort;
     public LanguageModel(string provider,string address,string model,string key,string effort="low")
@@ -30,7 +31,7 @@ public sealed class LanguageModel
             endpoint=new Uri(url,"chat/completions");
         }
     }
-    public async Task<string> Ask(string system,string user,int limit,CancellationToken ct,Action<string>? delta=null)
+    public async Task<string> Ask(string system,string user,int limit,CancellationToken ct,Action<string>? delta=null,object? localResponseFormat=null)
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(3));
         var token=timeout.Token;
@@ -43,6 +44,7 @@ public sealed class LanguageModel
         using var request=new HttpRequestMessage(HttpMethod.Post,endpoint);
         if(key.Length>0)request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
         var body=new Dictionary<string,object>{{"model",model},{"stream",true},{"messages",new[]{new{role="system",content=system},new{role="user",content=user}}}};
+        if(localResponseFormat!=null && endpoint!.IsLoopback)body["response_format"]=localResponseFormat;
         body[endpoint!.Host=="api.openai.com"?"max_completion_tokens":"max_tokens"]=endpoint.Host=="api.openai.com"?Math.Max(limit,1600):limit;
         request.Content=JsonContent.Create(body);
         using var response=await Client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
