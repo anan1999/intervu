@@ -48,7 +48,7 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 
 儲存後可先閱讀或匯出逐字稿，摘要完成時再更新回放。Markdown 匯出可選擇附上即時提示、問題修訂、核對結果與履歷引文。
 
-八輪中英混語錄影的逐題延遲、插話和當場改口的影片位置見 [Windows beta 7 實測](docs/windows-beta7-validation.md)。前版的回指型追問比較見 [Windows beta 6 實測](docs/windows-beta6-validation.md)。
+同一批八輪音檔的改前／改後延遲、插話改問、履歷引用與靜默檢查見 [Windows beta 8 對照實測](docs/windows-beta8-validation.md)。前兩版的錄影與追問比較見 [Windows beta 7 實測](docs/windows-beta7-validation.md)及 [Windows beta 6 實測](docs/windows-beta6-validation.md)。
 
 1. 「AI 與裝置」預設開啟費用保護，包含升級前未設定此選項的電腦。保護開啟時可選本機服務或以 ChatGPT 登入的 Codex。Desk 無法核實供應端贈額的硬上限，因此會阻擋 OpenAI 文字 API 與 Realtime。接受按量計費的使用者可自行關閉保護、設定金鑰、啟用 Realtime 並選擇回答語言。每場最多送出 40 個 Realtime 回應請求；音訊及文字翻譯也可能計費。這個次數無法換算為帳戶金額。
 2. 匯入履歷、選職缺，開始雙音源面談。Realtime 會收到面試官的系統聲道、履歷、職缺與已辨識的應試者文字。麥克風音訊供本機辨識。提示逐步顯示，回答語言與介面語言可分開選。

@@ -1,4 +1,5 @@
 Unicode true
+!include "FileFunc.nsh"
 RequestExecutionLevel user
 Name "Intervu Desk"
 OutFile "${OUTFILE}"
@@ -28,16 +29,25 @@ Section
   SetErrorLevel 1
   Abort
   ready:
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/NOREGISTER" $1
+  IfErrors register done
+  register:
   CreateShortcut "$SMPROGRAMS\Intervu Desk.lnk" "$INSTDIR\Intervu Desk.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "DisplayName" "Intervu Desk"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "Publisher" "Intervu contributors"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  done:
 SectionEnd
 Section "Uninstall"
   SetShellVarContext current
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk" "UninstallString"
+  StrCmp $0 '"$INSTDIR\Uninstall.exe"' 0 files
   Delete "$SMPROGRAMS\Intervu Desk.lnk"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\IntervuDesk"
+  files:
   !include "${FILELIST}"
   Delete "$INSTDIR\.intervu-files.txt"
   Delete "$INSTDIR\Uninstall.exe"

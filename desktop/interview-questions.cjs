@@ -48,7 +48,8 @@ function intent(text) {
 // Both providers receive the same finalized interviewer turn. ASR fragments
 // remain independent transcript records even when they form one question.
 class InterviewQuestions {
-  constructor(onQuestion, delay=450, contextWaitMs=900) {
+  constructor(onQuestion, delay=450, contextWaitMs=900, independentApproval=null) {
+    this.independentApproval=independentApproval;
     this.onQuestion=onQuestion; this.delay=delay;this.contextWaitMs=contextWaitMs;
     this.candidateClips=new Set();
     this.clips=new Set(); this.speaking=false;
@@ -160,7 +161,14 @@ class InterviewQuestions {
     this.contextFloor=Math.max(q.ms-30000,(previousEnd??-Infinity)-750);
     this.waiting=q;
     this.tryContext();
-    if(this.waiting)this.contextTimer=setTimeout(()=>this.finishContext(true),this.contextWaitMs);
+    if(this.waiting){
+      this.contextTimer=setTimeout(()=>this.finishContext(true),this.contextWaitMs);
+      // "Going back to the pilot, who approved that?" has its own referent.
+      // Race evidence lookup with the normal candidate-ASR wait. Ambiguity,
+      // stale completions and unavailable evidence leave that wait intact.
+      if(this.independentApproval&&/^(?:(?:等一下|我改[問问]|let me rephrase|actually)[,，.。\s]*)*(?:going back to|back to|regarding) (?:the )?[a-z][a-z -]{0,40}[,，]\s*who (?:approved|signed off on) (?:it|that|this)[?.!？。]*$/iu.test(q.text))
+        this.independentApproval(q.text).then(ok=>{if(ok&&this.waiting===q)this.finishContext(false);}).catch(()=>{});
+    }
   }
   relevant(ms,q){
     return Number.isFinite(ms)&&ms>=this.contextFloor&&ms<=q.ms;

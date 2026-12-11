@@ -184,7 +184,8 @@ async function start(p){
     }});
     questionSession=session;
     const recentSpeech=[];
-    const questions=new InterviewQuestions(q=>session.submit(q));
+    const questions=new InterviewQuestions(q=>session.submit(q),undefined,undefined,
+      text=>request("independentApproval",{meeting:id,question:text}));
     manualQuestion=transcriptOnly?null:async(turn,edited)=>{
       const doc=await request("get",{meeting:id});
       const row=doc.turns.find(t=>t.id===turn&&t.role==="interviewer");

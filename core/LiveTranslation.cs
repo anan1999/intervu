@@ -80,6 +80,8 @@ internal static class LiveTranslation
             if(Regex.IsMatch(input,@"\b[A-Z]{2,8} baseline\b"))instructions+=" Preserve the acronym and the noun baseline together as one noun phrase in English.";
         }
         if(toEnglish && Regex.IsMatch(input,@"改問|改问"))instructions+=" 改問 marks switching questions now. Preserve that change of direction; 等一下 introduces the correction, not a future delay.";
+        var percentages=Regex.Matches(input,@"[-+]?\d+(?:\.\d+)?\s*%").Select(m=>m.Value).ToArray();
+        if(percentages.Length>0)instructions+=" Copy these percentage literals into the translation, in order, using digits and the percent sign: "+string.Join(", ",percentages)+".";
         var result=input.Length>0?(await model.Ask(instructions,input,384,ct)).Trim():"";
         if(correction.Success)result=(result.Length>0?result.TrimEnd(' ','.',',')+" — ":"")+"let me rephrase";
         if(!toEnglish)result=Traditional(result);

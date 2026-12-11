@@ -51,6 +51,25 @@ test("timeout clarifies once without provider spend or stale candidate evidence"
   assert.equal(questions[0].contextPending,true);assert.match(cues.at(-1).text,/clarify/);
   row("candidate",600,1300,"Late answer.",2);assert.equal(questions.length,1);
 });
+test("a named approval can bypass pending ASR only with independent evidence",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  for(const [question,verified,expectFast] of [
+    ["我改问 Going back to the pilot, who approved that?",true,true],
+    ["Going back to the pilot, who approved that?",false,false],
+    ["Who approved that?",true,false],
+    ["Given what I just said, going back to the pilot, who approved that?",true,false]
+  ]){
+    const sent=[];
+    const gate=new InterviewQuestions(q=>sent.push(q),20,90,async()=>verified);
+    gate.clip({role:"candidate",ms:80,type:"clipPending"});
+    gate.segment({role:"interviewer",ms:100,endMs:400,turn:2,text:question});
+    gate.flush();await Promise.resolve();
+    assert.equal(sent.length,Number(expectFast),question);
+    t.mock.timers.tick(100);assert.equal(sent.length,1);
+    assert.equal(!!sent[0].contextPending,!expectFast);
+    gate.close();
+  }
+});
 test("failed candidate audio does not become prior evidence",t=>{
   const {row,pending,sent,gate,questions}=interview(t);
   pending();row("interviewer",1600,2000,"Could you explain that?",3);t.mock.timers.tick(21);

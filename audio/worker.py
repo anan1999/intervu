@@ -167,6 +167,60 @@ def recover_question_tail(model, pcm, text, alternative, metadata=None):
     return text
 
 
+def verified_mixed_question(model, pcm, alternative, metadata, convert):
+    """Verify a complete English tail at its recorded switch before decoding the whole mixed clip."""
+    import numpy as np
+    if not metadata or metadata["stable_ms"] < 250:
+        return None
+    match = re.fullmatch(r"(?P<lead>(?:(?:我想|先|再)?確認一下|我確認一下|是這樣嗎|(?:等一下)?我改問|回到做法|換個角度|最後想確認|我想了解))(?P<extra>[\u3400-\u9fff]{0,2})[，,。\s]+(?P<tail>[a-z][a-z' -]+)", alternative.strip(), re.I)
+    if not match:
+        return None
+    lead=match["lead"]
+    correction=lead.endswith("我改問")
+    if match["extra"] and not correction:
+        return None
+    expected = match["tail"].lower().split()
+    if len(expected) < (3 if correction else 5) or expected[-1] in {"the","to","if","because","and","or","of","with"}:
+        return None
+    tokens, times, scores = (metadata[k] for k in ("tokens","times","scores"))
+    pivot = next((i for i,t in enumerate(tokens) if re.search("[a-z]",t,re.I)),0)
+    lead_end=len(lead)-1
+    if not pivot or len(tokens)!=len(times) or len(tokens)!=len(scores) or lead_end>=pivot:
+        return None
+    if convert("".join(tokens[:lead_end+1]).strip())!=lead:
+        return None
+    if not correction and (min(scores[:pivot]) < -2 or sum(scores[:pivot])/pivot < -1.15):
+        return None
+    frames = pcm[:len(pcm)//160*160].reshape(-1,160)
+    voiced = np.flatnonzero(np.mean(frames**2,axis=1)>=.003**2)
+    pauses = [(abs(a/100-times[lead_end]),(a+b)//2) for a,b in zip(voiced,voiced[1:]) if b-a>=7
+              and times[lead_end]-.12 <= a/100 <= times[lead_end]+.45 and b/100 <= times[lead_end+1]+.25]
+    if not pauses or voiced[-1]/100-times[-1]>.70:
+        return None
+    cut = min(pauses)[1]*160
+    def decode(audio,lang):
+        parts,_=model.transcribe(audio,language=lang,beam_size=1,best_of=1,temperature=0.,
+            condition_on_previous_text=False,without_timestamps=True,max_new_tokens=90)
+        parts=list(parts)
+        if not parts or any(p.avg_logprob < -.75 or p.no_speech_prob >= .6 for p in parts):
+            return ""
+        return "".join(p.text for p in parts).strip()
+    if correction and re.sub(r"[\W_]+","",convert(decode(pcm[:cut],"zh")))!=lead:
+        return None
+    clause = decode(pcm[cut:(voiced[-1]+9)*160],"en")
+    words = re.sub(r"[,.?!]"," ",clause.lower()).split()
+    # A correction may include a named topic BEFORE the streaming recognizer's
+    # final question. Keep the entire acoustically decoded tail, including that topic.
+    if not words or (words!=expected and not (correction and words[-len(expected):]==expected
+            and re.fullmatch(r"(?:going back to|regarding) (?:the )?[a-z][a-z -]{0,40}", " ".join(words[:-len(expected)])))):
+        return None
+    if words[:2]==["so","you"] and ("確認" in lead or lead=="是這樣嗎"):
+        return lead+" "+clause.rstrip(".?!")+"?"
+    if not re.search(r"\b(?:who|what|how|when|where|why)\b",clause,re.I):
+        return None
+    return lead+" "+clause
+
+
 def transcriber(model_path, langs, live=False, compact_live=True):
     from faster_whisper import WhisperModel
     from opencc import OpenCC
@@ -206,11 +260,18 @@ def transcriber(model_path, langs, live=False, compact_live=True):
         for compact in modes:
             mode.compact=compact
             try:
+                if compact and lang=="auto" and role=="interviewer":
+                    text=verified_mixed_question(model,pcm,alternative,caption_tokens,convert)
+                    if text:
+                        # The question itself is English; translate it for the Chinese lane.
+                        output_language="en"
+                        break
                 parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang, **decode,
                                                condition_on_previous_text=False, vad_filter=live,
                                                vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 150} if live else None,
                                                hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
                 parts=list(parts)
+                output_language=info.language
             except (RuntimeError,ValueError):
                 if mode.compact:continue
                 raise
@@ -243,8 +304,8 @@ def transcriber(model_path, langs, live=False, compact_live=True):
             started=getattr(asr_clock,"started",None)
             if started is not None:
                 timing={"queueMs":round((started-asr_clock.enqueued)*1000),"decodeMs":round((time.monotonic()-started)*1000)}
-            emit("segment", role=role, ms=start_ms, endMs=end_ms, lang=info.language, alternative=alternative,**timing,
-                 text=convert(text) if info.language == "zh" else text)
+            emit("segment", role=role, ms=start_ms, endMs=end_ms, lang=output_language, alternative=alternative,**timing,
+                 text=convert(text) if output_language == "zh" else text)
         else:
             emit("clipEmpty", role=role, ms=start_ms, endMs=start_ms+round(len(pcm)/16))
     return recognize

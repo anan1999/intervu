@@ -232,6 +232,11 @@ async Task<object?> Dispatch(JsonElement e)
             store.AssignSpeaker(live,turnId,assigned);
             Emit(new{evt="speakerAssigned",meeting=live,turn=turnId,role=assigned});return true;
         }
+        case "independentApproval":{
+            if(live==""||live!=Str(e,"meeting")||!desktopQuestions||transcriptOnly)return false;
+            var q=Str(e,"question");
+            return q.Length is >0 and <=4000 && InterviewContext.Answer(store.Get(live).Resume,q) is {Sources.Count:>0};
+        }
         case "liveContext":{
             if(live==""||live!=Str(e,"meeting")||!desktopQuestions||!realtimeHints)throw new Exception("Invalid realtime meeting");
             var turnId=e.GetProperty("turn").GetInt64();

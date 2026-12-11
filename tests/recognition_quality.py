@@ -82,12 +82,50 @@ class Quality(unittest.TestCase):
         model.probability=.3
         self.assertEqual(worker.recover_question_tail(model,signal,prefix,prefix),prefix)
 
+    def test_confirming_tail_matches_negation_scope_and_acoustic_boundary(self):
+        import numpy as np
+        signal=np.r_[np.full(16000,.04),np.zeros(3200),np.full(16000,.04)]
+        stream="先確認一下 SO YOU DID NOT APPROVE THE BUDGET"
+        meta=dict(tokens=["先","確","認","一","下"," SO"," BUDGET"],times=[.1,.2,.4,.6,.9,1.3,2.05],scores=[-.4]*7,stable_ms=350)
+        class Decoder:
+            text="So you did not approve the budget."
+            def transcribe(self,pcm,**kw):
+                assert len(pcm)<len(signal) and kw["language"]=="en"
+                return [types.SimpleNamespace(text=self.text,avg_logprob=-.3,no_speech_prob=.01)],None
+        d=Decoder()
+        self.assertEqual(worker.verified_mixed_question(d,signal,stream,meta,str),"先確認一下 So you did not approve the budget?")
+        for other in ["So you did approve the budget.","So you did not approve the project."]:
+            d.text=other
+            self.assertIsNone(worker.verified_mixed_question(d,signal,stream,meta,str))
+        d.text="So you did not approve the budget."
+        for bad in [{**meta,"stable_ms":50},{**meta,"scores":[-3]*7},{**meta,"times":[.1,.2,.4,.6,1.3,1.6,2.05]}]:
+            self.assertIsNone(worker.verified_mixed_question(d,signal,stream,bad,str))
+        self.assertIsNone(worker.verified_mixed_question(d,signal,stream.replace("先確認一下","客戶曾經說"),meta,str))
+
     def test_repetition(self):
         self.assertTrue(worker.repetitive_transcript('這次是什麼時候我都想到'*12))
         self.assertTrue(worker.repetitive_transcript('Thank you for watching. '*20))
         self.assertTrue(worker.repetitive_transcript('我'*28))
         self.assertFalse(worker.repetitive_transcript('不不不，我當時沒有這樣做。我先量測延遲，再確認記憶體與精度。'))
         self.assertFalse(worker.repetitive_transcript('We measured latency five times. We measured memory separately.'))
+
+    def test_spoken_correction_keeps_named_topic_and_requires_matching_prefix(self):
+        import numpy as np
+        signal=np.r_[np.full(16000,.04),np.zeros(2400),np.full(23000,.04)]
+        alt="我改問題 WHO APPROVED THAT"
+        meta=dict(tokens=["我","改","問","題"," WHO"," APPROVED"," THAT"],times=[.2,.45,.92,1.5,1.9,2.1,2.38],scores=[-.5]*7,stable_ms=300)
+        class Decoder:
+            zh="我改問。"
+            en="Regarding the migration, who approved that?"
+            def transcribe(self,pcm,**kw):
+                line=self.zh if kw["language"]=="zh" else self.en
+                return [types.SimpleNamespace(text=line,avg_logprob=-.3,no_speech_prob=.03)],None
+        decoder=Decoder()
+        def hear():return worker.verified_mixed_question(decoder,signal,alt,meta,str)
+        self.assertEqual(hear(),"我改問 "+decoder.en)
+        decoder.zh="我沒有改問";self.assertIsNone(hear())
+        decoder.zh="我改問";decoder.en="Regarding the migration, who rejected that?"
+        self.assertIsNone(hear())
 
     def test_live_decoder_and_rejection(self):
         calls=[]
