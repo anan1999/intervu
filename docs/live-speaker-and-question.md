@@ -17,3 +17,27 @@
 - Windows 建置完成並安裝中英文 SAPI 語音後，執行 `node tests/realtime-wav-benchmark.cjs .build/stage .build/wav-check --paint` 可用合成錄音、本機辨識、固定回答與前景介面重做五場延遲測試。結果位於 `.build/wav-check/result.json`。比較兩版時可將前次音檔資料夾作為第三個位置參數，沿用完全相同的輸入。
 - 已在 Windows 開發環境以兩種合成聲音驗證聲音比對，並用本機 Whisper 轉錄測試片段。兩個角色各自說出問句時，只有面試官的問句觸發回答；待確認片段手動改為應徵者後，逐字稿原文與角色留在回放。另以背景 Electron 和內建音檔驗證準備頁、示例面談、存檔與回放。
 - 以上未量測真人共用麥克風在不同距離、噪音、跨語言同人及聲音相近情況的準確率，也未量測雲端提示端到端延遲。
+
+### 共用麥克風的帶噪對照測試
+
+在 Windows x64 用內建 ResNet34 比較 `eb1c036` 與新版。四個主題各測五種環境，每組兩段單人發言、一段疊音、一段片中換人。使用兩把合成聲音，登錄與測試用不同句子。單人待確認數是需要人工標記的代理指標，並未量測真人點擊。
+
+| 環境（各八段單人發言） | 改前待確認 | 改後待確認 |
+| --- | ---: | ---: |
+| 安靜 | 0 | 0 |
+| 白噪音 20 dB SNR | 3 | 1 |
+| 白噪音 10 dB SNR | 7 | 5 |
+| 模擬風扇 15 dB SNR | 2 | 4 |
+| 模擬風扇 10 dB SNR | 6 | 5 |
+
+單人認反為 0 → 0；40 段疊音及換人被硬指派為單一角色的次數為 2 → 0。輪換句子與噪音種子後，另 20 組的單人待確認為 20 → 16，單人認反與混聲誤派兩版均為 0。兩輪使用相同的兩把合成聲音。
+
+重現方式（PowerShell，使用內建 Python 及模型路徑）：
+
+```powershell
+git show eb1c036:audio/speaker_roles.py | Set-Content -Encoding utf8 "$env:TEMP/intervu-before.py"
+& $python tests/noisy-speaker-benchmark.py $model --implementation "$env:TEMP/intervu-before.py" | Out-File -Encoding utf8 "$env:TEMP/before.json"
+& $python tests/noisy-speaker-benchmark.py $model --compare "$env:TEMP/before.json"
+```
+
+第二輪在兩次 Python 命令都加上 `--held-out`。比較程式會核對所有音訊的 SHA-256、單人角色、干擾段是否維持待確認，以及安靜環境的結果。

@@ -41,13 +41,27 @@ class VoiceMatcher:
         low, high = np.percentile(power[active], [10, 90])
         if high < 1.6 * low:
             return pcm[:0]
+        # Skip only steady room tone. Rapidly varying quiet frames can be
+        # another, softer speaker; retain them for the role agreement checks.
+        lower, floor, upper = np.percentile(power, [3, 10, 18])
+        if floor > .003**2 and upper < 1.7*lower and high > 5*floor:
+            active &= power > 3*floor
         return frames[active].ravel()
 
     def enroll(self, pcm):
         signal = self.voiced(pcm)
         if len(signal) < 32000:
             raise ValueError("需要至少兩秒清晰語音，請重錄 / Record at least two seconds of clear speech.")
-        return self.embedding(signal).tolist()
+        return self.reference(signal).tolist()
+
+    def reference(self, signal):
+        rng = np.random.default_rng(0)
+        noise = rng.standard_normal(len(signal)).astype(np.float32)
+        rms = np.sqrt(np.mean(signal**2))
+        # Keep the reference in the same embedding space while including an
+        # example of how this voice sounds with a raised background level.
+        center = 2*self.embedding(signal) + self.embedding(signal + .2*rms*noise)
+        return center / max(np.linalg.norm(center), 1e-9)
 
     def compare_with_me(self, pcm, mine):
         """Only propose a reference from sustained, consistent, distinct speech."""
@@ -62,7 +76,7 @@ class VoiceMatcher:
         if len(signal) >= 32000 and max(scores) < .45:
             reference = self.embedding(signal)
             if min(vectors @ reference) >= .60:
-                return "unknown", reference.tolist()
+                return "unknown", self.reference(signal).tolist()
         return "unknown", None
 
     def role(self, pcm, refs):
@@ -91,6 +105,8 @@ class VoiceMatcher:
             other_role="interviewer" if role=="candidate" else "candidate"
             contrast=np.asarray(refs[role])-np.asarray(refs[other_role])
             for offset in range(0,len(signal)-16000+1,8000):
-                if float(np.dot(self.embedding(signal[offset:offset+16000]),contrast)) < .07:
+                local = self.embedding(signal[offset:offset+16000])
+                margin = np.dot(local, contrast)
+                if margin < .20 or (margin < .35 and np.dot(local, refs[role]) < .60):
                     return "unknown"
         return role
