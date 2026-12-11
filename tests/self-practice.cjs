@@ -111,3 +111,18 @@ test("A failed grading request preserves the final draft for retry",async t=>{
  assert.equal((await run("selfLoad")).round,2);assert.deepEqual(await history(root),[]);
  fail=false;const result=await run("selfConfirm",p);assert.equal((await read(root,result.id)).turns.length,4);
 });
+require("node:test").test("deleting a saved rehearsal also removes its recordings and preserves adjacent sessions",async()=>{
+ const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
+ const assert=require("node:assert/strict"),{randomUUID}=require("node:crypto");
+ const {remove}=require("../desktop/rehearsal.cjs");
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),"intervu-delete-check-"));
+ const id=randomUUID();
+ try{
+   await fs.mkdir(path.join(root,id));
+   await fs.writeFile(path.join(root,id,"recording.webm"),"synthetic");
+   await fs.writeFile(path.join(root,"adjacent"),"preserve");
+   await assert.rejects(remove(root,"practice:../adjacent"));
+   await remove(root,"practice:"+id);
+   assert.deepEqual(await fs.readdir(root),["adjacent"]);
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});

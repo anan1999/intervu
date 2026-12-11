@@ -5,7 +5,8 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 ## 安裝與第一次使用
 
 1. 從 [GitHub Releases](https://github.com/anan1999/intervu/releases) 的 **Assets** 下載該版的 `Intervu-Desk-版本-win-x64-Setup.exe`，執行後即可從開始功能表啟動。安裝檔內含 Electron、.NET、Python 及多語 Whisper Base 辨識模型。此版本未簽章，可用 PowerShell 的 `Get-FileHash` 與同頁的 `SHA256SUMS.txt` 核對。本機建置的安裝程式位於 `dist`。
-2. 從開始功能表開啟 **Intervu Desk**。「免模型示範」可以先看操作。要跑真正的翻譯與回答，先到「AI 與裝置」選文字模型。
+2. 開啟 **Intervu Desk**。在「準備資料」按 **播放離線演練**，即可聽兩個合成聲音演練八輪，再到「面後回顧」播放任一段。免填資料、免麥克風、免帳號。可選端側 AI、嵌入式軟體、資料工程或產品管理，也可讓 Desk 按已填的職缺配對主題。
+   若要直接記錄自己的面試，選 **只開逐字稿**。有可用音源即可在本機辨識及保存雙方原話。若需要依個人履歷生成追問、即時回答與翻譯，請先選文字模型，再匯入履歷和職缺。LinkedIn 公開頁讀不到時，可在同一個預覽框貼上文字或帶入 PDF，核對後選擇替換或附加至草稿。
 3. 在「AI 與裝置」選擇下方任一種文字模型，按「測試模型連線」。
 
    | 來源 | 每台電腦的首次設定 | 使用額度 |
@@ -40,12 +41,12 @@ Windows 11 x64 用的個人雙語面試工作台。可匯入履歷與職缺、�
 
 ## 即時提示與 Codex 回放核對
 
-1. 在「AI 與裝置」啟用 Realtime，設定這台電腦的 OpenAI API 金鑰並選繁體中文或英文回答。預設關閉。只想用贈額時，先在自己的 OpenAI 帳務頁確認有可用的贈額、自動儲值關閉，且餘額用完會停止請求。Desk 無法代替帳戶的付款設定。[OpenAI 帳務](https://platform.openai.com/settings/organization/billing/overview)
+1. 「AI 與裝置」預設開啟費用保護，包含升級前未設定此選項的電腦。保護開啟時可選本機服務或以 ChatGPT 登入的 Codex。Desk 無法核實供應端贈額的硬上限，因此會阻擋 OpenAI 文字 API 與 Realtime。接受按量計費的使用者可自行關閉保護、設定金鑰、啟用 Realtime 並選擇回答語言。每場最多送出 40 個 Realtime 回應請求；音訊及文字翻譯也可能計費。這個次數無法換算為帳戶金額。
 2. 匯入履歷、選職缺，開始雙音源面談。Realtime 會收到面試官的系統聲道、履歷、職缺與已辨識的應試者文字。麥克風音訊供本機辨識。提示逐步顯示，回答語言與介面語言可分開選。
-   一句提示完整出現後會保留在「正在讀」。面試官改口時，「最新追問」會另列在下方。按「換讀這句」才會替換閱讀中的回答。提示字級的小、標準、大三檔會記在這台電腦上。
+   左側的回答依題目順序往下累積，右側分別保留雙方逐字稿。預設自動跟題，往上捲可回看，捲回底部即可繼續自動跟讀。你說話或雙方同時說話時，目前回答會留在原位。新問題已有回答、雙方停下來後，Desk 自動顯示最新一題。面試中偵測到你停頓時會再等 1.6 秒；共用麥克風遇到待分辨的聲音也會等待。想留在某句時可按「固定本題」，讀完按「恢復自動跟題」。
 3. 結束並保存後，到「面後回顧」執行 Codex 核對。核對使用已登入 ChatGPT 的官方 Codex CLI，把本場提示、逐字稿和履歷交給 Codex 比對。回放中的核對結果及原文引用可在同一台電腦再次開啟。
 
-For live suggestions, enable **Realtime** in **AI and devices**, enter your own OpenAI API key and select the answer language. Realtime uses your API account. After saving the interview, open its replay and run the Codex review with your ChatGPT sign-in. Each computer needs its own credentials.
+Cost protection defaults to on and permits a loopback text model or Codex with ChatGPT sign-in. Desk blocks metered OpenAI API calls in this mode because it cannot verify a credit-only spending limit. To opt into API billing, turn protection off in **AI and devices**, add a key and enable Realtime. A session allows up to 40 Realtime responses across reconnects. In replay you can retry a missing translation, inspect question revisions, or delete a saved live interview and its hint history.
 
 中文回答、被插話與改口情境的逐場結果見 [Desk 即時提示實測](docs/realtime-desk.md)。
 

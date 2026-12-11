@@ -77,28 +77,90 @@ def repetitive_transcript(text):
     return False
 
 
+def recover_question_tail(model, pcm, text, alternative):
+    """Recover a missing second-language clause only with independent acoustic and lexical evidence."""
+    import numpy as np
+    opener = text.strip().rstrip(" ,，.。?？…").lower()
+    if re.search(r"(?:想(?:了解|確認|知道|問)的是|我想問|請問|关于|關於)$", opener):
+        language = "en"
+        anchors = set(re.findall(r"[a-z]{3,}", alternative.lower())) - {"the","and","you","are","how","what","was","did","for","with","your"}
+    elif re.search(r"(?:what i (?:want|wanted) to (?:know|ask) is|my question is|let me rephrase(?: the question)?)$", opener):
+        language = "zh"
+        anchors = {pair for word in re.findall(r"[\u3400-\u9fff]{2,}",alternative) for pair in (word[i:i+2] for i in range(len(word)-1))}
+    else:
+        return text
+    if not anchors:
+        return text
+    frames=np.asarray(pcm[:len(pcm)//160*160]).reshape(-1,160)
+    voiced=np.flatnonzero(np.mean(frames**2,axis=1)>=.003**2)
+    if len(voiced)<50:return text
+    first,last=int(voiced[0]),int(voiced[-1])
+    # Trim the tail at a real pause, avoiding an arbitrary mid-word cut.
+    pauses=[(b-a, a,b) for a,b in zip(voiced,voiced[1:]) if b-a>=7 and
+            first+(last-first)*.2 <= b <= first+(last-first)*.75 and 60<=last-b<=650]
+    if not pauses:return text
+    _,a,b=max(pauses)
+    suffix=pcm[int((a+b)//2)*160:(last+8)*160]
+    parts,_=model.transcribe(suffix,language=language,beam_size=1,best_of=1,temperature=0.,
+                             condition_on_previous_text=False,without_timestamps=True,max_new_tokens=90)
+    reliable=[p.text for p in parts if p.no_speech_prob<.6 and p.avg_logprob> -1.]
+    clause="".join(reliable).strip()
+    if not clause or repetitive_transcript(clause):return text
+    if language=="en":
+        words=set(re.findall(r"[a-z]+",clause.lower()))
+        confirmed=bool(words&anchors) and re.match(r"^(?:how|what|who|when|why|where|which|can|could|do|did|would|tell me|describe)\b",clause,re.I)
+    else:
+        confirmed=any(pair in clause for pair in anchors) and re.search(r"怎麼|怎么|為什麼|为什么|如何|多少|什麼|什么|誰|谁|[嗎吗呢]",clause)
+    return text+" "+clause if confirmed else text
+
+
 def transcriber(model_path, langs, live=False):
     from faster_whisper import WhisperModel
     from opencc import OpenCC
     convert = OpenCC("s2twp").convert
+    threads=min(4 if live else 8, os.cpu_count() or 2)
     model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
-                         cpu_threads=min(8, os.cpu_count() or 2), local_files_only=True)
+                         cpu_threads=threads, num_workers=2 if live else 1, local_files_only=True)
 
     def recognize(role, pcm, start_ms, alternative=""):
         lang = langs[role]
-        decode = {"beam_size": 1, "best_of": 1, "temperature": 0.0,
+        # The independent bilingual streaming decoder can supply a language
+        # hint for clean, monolingual speech. Keep auto on mixed or short text.
+        if live and lang=="auto" and alternative:
+            han=sum("\u3400" <= c <= "\u9fff" for c in alternative)
+            latin=re.findall(r"[A-Za-z]+", alternative)
+            if han>=5 and not latin: lang="zh"
+            elif len(latin)>=4 and not han: lang="en"
+        decode = {"beam_size": 1, "best_of": 1, "temperature": 0.0, "without_timestamps":True,
                   "max_new_tokens": min(256, max(48, round(len(pcm)/16000*18)))} if live else {"beam_size": 3}
         parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang, **decode,
                                        condition_on_previous_text=False, vad_filter=live,
                                        vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 150} if live else None,
                                        hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
         text = "".join(p.text for p in parts).strip()
+        if live and role=="interviewer" and alternative and text:
+            try:
+                text=recover_question_tail(model,pcm,convert(text),convert(alternative))
+            except Exception:
+                # A failed optional decode must not discard the primary transcript.
+                emit("warning",role=role,ms=start_ms,message="部分混語問題待確認 / Check the mixed-language question.")
         if repetitive_transcript(text):
             emit("warning", role=role, ms=start_ms, message="偵測到不可靠的重複辨識，這段未列為實答。請確認麥克風並重說。 / Repetitive recognition rejected; check the microphone and repeat.")
+            emit("gap", role=role, ms=start_ms, endMs=start_ms+round(len(pcm)/16), reason="repetitive_asr")
             return
         if text:
-            emit("segment", role=role, ms=start_ms, lang=info.language, alternative=alternative,
+            # Windowed RMS matches the capture gate. Keep the actual trailing
+            # silence out of the question endpoint used in latency reports.
+            end_ms=start_ms+round(len(pcm)/16)
+            if live:
+                import numpy as np
+                frames=np.asarray(pcm[:len(pcm)//160*160]).reshape(-1,160)
+                voiced=np.flatnonzero(np.mean(frames**2,axis=1)>=.003**2)
+                if len(voiced):end_ms=start_ms+int(voiced[-1]+1)*10
+            emit("segment", role=role, ms=start_ms, endMs=end_ms, lang=info.language, alternative=alternative,
                  text=convert(text) if info.language == "zh" else text)
+        else:
+            emit("clipEmpty", role=role, ms=start_ms, endMs=start_ms+round(len(pcm)/16))
     return recognize
 
 
@@ -226,10 +288,10 @@ class Utterance:
         return packet
 
 
-def capture(args, pa, api, recognize, on_ready=None):
+def capture(args, pa, api, recognize, on_ready=None, shared=None):
     import numpy as np
     captions=None
-    if getattr(args,"model",None) and not on_ready:
+    if getattr(args,"model",None) and not on_ready and not shared:
         try:
             import importlib.util
             spec=importlib.util.spec_from_file_location("desk_streaming",Path(__file__).with_name("streaming.py"))
@@ -238,7 +300,7 @@ def capture(args, pa, api, recognize, on_ready=None):
             captions=module.CaptionStream(args.model.parent/"stream-zh-en")
         except Exception as exc:
             emit("warning",message="Live preview unavailable: "+str(exc))
-    if args.loop < 0:
+    if not shared and args.loop < 0:
         args.loop = pa.get_default_wasapi_loopback()["index"]
     if args.mic < 0:
         args.mic = pa.get_host_api_info_by_type(api.paWASAPI)["defaultInputDevice"]
@@ -251,28 +313,41 @@ def capture(args, pa, api, recognize, on_ready=None):
     origin = time.monotonic()
     streams, segments = [], {}
     packets = queue.Queue(maxsize=800)
-    jobs = queue.Queue(maxsize=8)
-    dropped = threading.Event()
-    def run_asr():
+    # Candidate ASR must never hold up interviewer ASR on two separate devices.
+    queues = {role:queue.Queue(maxsize=4) for role in (["candidate"] if shared else ["candidate","interviewer"])}
+    dropped = {}
+    drop_lock = threading.Lock()
+    def run_asr(jobs):
         while True:
             item = jobs.get()
             if item is None:
                 return
             try:
-                recognize(*item)
+                if shared:
+                    _, pcm, ms, alternative = item
+                    matcher, refs = shared
+                    role = matcher.role(pcm, refs)
+                    recognize(role, pcm, ms, alternative)
+                else:
+                    recognize(*item)
             except Exception as exc:
+                role, pcm, ms, _ = item
+                emit("gap", role="unknown" if shared else role, ms=ms, endMs=ms+round(len(pcm)/16), reason="asr_failed")
                 emit("warning", message="辨識失敗：" + str(exc))
-    thread = threading.Thread(target=run_asr)
-    thread.start()
+    threads = [threading.Thread(target=run_asr,args=(jobs,)) for jobs in queues.values()]
+    for thread in threads:
+        thread.start()
     def enqueue(role, utterance, alternative=""):
         if utterance is not None:
+            jobs = queues[role]
             try:
                 jobs.put_nowait((role, *utterance, alternative))
             except queue.Full:
                 # Keep acquisition current instead of processing minutes of old
                 # audio. Surface the loss; never pretend the transcript is complete.
                 try:
-                    jobs.get_nowait()
+                    lost_role, pcm, ms, _ = jobs.get_nowait()
+                    emit("gap", role="unknown" if shared else lost_role, ms=ms, endMs=ms+round(len(pcm)/16), reason="asr_backlog")
                 except queue.Empty:
                     pass
                 jobs.put_nowait((role, *utterance, alternative))
@@ -284,22 +359,26 @@ def capture(args, pa, api, recognize, on_ready=None):
         channels, rate = int(d["maxInputChannels"]), int(d["defaultSampleRate"])
         segments[role] = Utterance(rate)
         def callback(data, frames, timing, status):
+            ms = max(0, round((time.monotonic()-origin-frames/rate)*1000))
+            lost = bool(status)
             try:
-                packets.put_nowait((role, data, channels, max(0,round((time.monotonic()-origin-frames/rate)*1000))))
-                if status:
-                    dropped.set()
+                packets.put_nowait((role, data, channels, ms))
             except queue.Full:
-                dropped.set()
+                lost = True
+            if lost:
+                with drop_lock:
+                    first, _ = dropped.get(role, (ms, ms))
+                    dropped[role] = (first, ms+round(frames*1000/rate))
             return None, api.paContinue
         return pa.open(format=api.paFloat32, channels=channels, rate=rate, input=True,
                        input_device_index=idx, frames_per_buffer=max(160,rate//20),
                        start=False, stream_callback=callback)
     try:
-        for role, idx in [("interviewer", args.loop), ("candidate", args.mic)]:
+        for role, idx in ([("candidate", args.mic)] if shared else [("interviewer", args.loop), ("candidate", args.mic)]):
             streams.append(build_stream(role, idx))
         for stream in streams:
             stream.start_stream()
-        emit("ready")
+        emit("ready", ms=round((time.monotonic()-origin)*1000))
         if on_ready:
             on_ready(stop)
         last_meter = {}
@@ -318,9 +397,11 @@ def capture(args, pa, api, recognize, on_ready=None):
                 if any(not x.is_active() for x in streams) and not stop.is_set():
                     raise RuntimeError("音源已中斷；請結束本場並重新選擇裝置")
                 continue
-            if dropped.is_set():
-                emit("warning", message="音訊緩衝區中斷，請核對這段逐字稿。")
+            with drop_lock:
+                losses = list(dropped.items())
                 dropped.clear()
+            for lost_role, (first, end) in losses:
+                emit("gap", role="unknown" if shared else lost_role, ms=first, endMs=end, reason="audio_buffer")
             block = np.frombuffer(data, np.float32).reshape(-1, channels)
             if role == "candidate" and channels > 1:
                 # Array microphones can expose channels with opposite phase.
@@ -334,7 +415,7 @@ def capture(args, pa, api, recognize, on_ready=None):
             active = ms-last_voice.get(role,-1000) < 150
             if active != speaking.get(role,False):
                 speaking[role] = active
-                emit("speechActivity",role=role,active=active,ms=ms)
+                emit("speechActivity",role="unknown" if shared else role,active=active,ms=ms)
             if getattr(args,"realtime",False) and role=="interviewer":
                 realtime_pcm(x, segments[role].rate, ms)
             if ms-last_meter.get(role,-1000) >= 400:
@@ -343,6 +424,10 @@ def capture(args, pa, api, recognize, on_ready=None):
             segment=segments[role]
             was_active=bool(segment.frames)
             packet=segment.push(x,loud,ms)
+            if not was_active and segment.frames:
+                emit("clipPending", role="unknown" if shared else role, ms=segment.start)
+            elif was_active and not segment.frames and packet is None:
+                emit("clipEmpty", role="unknown" if shared else role, ms=segment.start, endMs=ms)
             alternative=""
             if captions and role=="interviewer" and (was_active or segment.frames):
                 try:
@@ -364,13 +449,16 @@ def capture(args, pa, api, recognize, on_ready=None):
             stream.close()
         for role, segment in segments.items():
             enqueue(role, segment.flush(), captions.text if captions and role=="interviewer" else "")
-        jobs.put(None)
-        thread.join()
+        for jobs in queues.values():
+            jobs.put(None)
+        for thread in threads:
+            thread.join()
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("mode", choices=["devices","document","live","fixture","probe","transcribe"])
+    p.add_argument("mode", choices=["devices","document","live","fixture","probe","transcribe","voiceSample"])
+    p.add_argument("--shared", action="store_true")
     p.add_argument("--path", type=Path)
     p.add_argument("--model", type=Path)
     p.add_argument("--fixture")
@@ -397,14 +485,41 @@ def main():
             emit("devices", items=[dict(index=d["index"],name=d["name"],loop=bool(d.get("isLoopbackDevice")))
                                    for d in devices(pa,api)])
         return
-    recognize = transcriber(args.model, {"interviewer":args.them,"candidate":args.me}, live=args.mode=="live")
+    shared = None
+    if args.shared or args.mode == "voiceSample":
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("speaker_roles", Path(__file__).with_name("speaker_roles.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        matcher = module.VoiceMatcher(args.model.parent/"speaker"/"resnet34.onnx")
+        if args.mode == "voiceSample":
+            import numpy as np
+            with api.PyAudio() as pa:
+                idx = args.mic if args.mic >= 0 else pa.get_host_api_info_by_type(api.paWASAPI)["defaultInputDevice"]
+                device = pa.get_device_info_by_index(idx)
+                if device.get("isLoopbackDevice"):
+                    raise ValueError("Select a microphone")
+                hz, channels = int(device["defaultSampleRate"]), int(device["maxInputChannels"])
+                stream = pa.open(format=api.paFloat32, channels=channels, rate=hz, input=True, input_device_index=idx)
+                try:
+                    emit("sampleReady")
+                    raw = stream.read(hz*5, exception_on_overflow=False)
+                finally:
+                    stream.close()
+                samples = np.frombuffer(raw, np.float32).reshape(-1,channels)
+                audio = samples[:,np.argmax(np.mean(samples**2,axis=0))]
+                emit("voiceSample", vector=matcher.enroll(to_16k(audio,hz)))
+            return
+        refs = json.loads(sys.stdin.readline())
+        shared = matcher, refs
+    recognize = transcriber(args.model, {"interviewer":args.them,"candidate":args.me,"unknown":"auto"}, live=args.mode=="live")
     if args.mode == "fixture":
         if args.realtime:
             return realtime_fixture(args, recognize)
         return wav_test(args, recognize)
     with api.PyAudio() as pa:
         if args.mode != "probe":
-            return capture(args, pa, api, recognize)
+            return capture(args, pa, api, recognize, shared=shared)
         def start_probe(stop):
             def play_and_prompt():
                 try:

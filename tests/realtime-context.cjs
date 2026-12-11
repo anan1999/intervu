@@ -14,7 +14,8 @@ test('pause debounce combines clauses and includes labelled conversation context
  await new Promise(r=>setTimeout(r,65));
  const requests=ws.sent.filter(x=>x.type==='response.create');assert.equal(requests.length,1);
  assert.equal(requests[0].response.metadata.revision,'2');
- assert.match(requests[0].response.instructions,/3 to 5 sentences/);
+ assert.match(requests[0].response.instructions,/Lead with the answer/);
+ assert.match(requests[0].response.instructions,/latest correction/);
  assert.match(requests[0].response.instructions,/"role":"candidate"/);
  assert.match(requests[0].response.instructions,/Explain the baseline first/);
  h.close();

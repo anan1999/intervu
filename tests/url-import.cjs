@@ -23,6 +23,18 @@ test('Public redirects are followed and every destination is checked',async()=>{
  const blocked=fixture([{status:302,headers:{location:'https://private.test/secret'}}]);
  await assert.rejects(download('https://example.test',blocked),/public websites/);assert.equal(blocked.seen.length,1);
 });
+test('LinkedIn search and collection links import the selected public job',async()=>{
+ for(const url of ['https://www.linkedin.com/jobs/search/?currentJobId=7214&trackingId=abc','https://tw.linkedin.com/jobs/collections/recommended/?currentJobId=7214']){
+   const f=fixture([{body:'Job description'}]);await download(url,f);
+   assert.deepEqual(f.seen,['https://www.linkedin.com/jobs/view/7214/']);
+ }
+ const f=fixture([{body:'Public profile'}]);
+ await download('https://www.linkedin.com/in/person/?currentJobId=7214',f);
+ assert.equal(f.seen[0],'https://www.linkedin.com/in/person/?currentJobId=7214');
+ const denied=fixture([{status:403}]);
+ await assert.rejects(download('https://www.linkedin.com/jobs/collections/x/?currentJobId=7214',denied),/paste its text/);
+ assert.equal(denied.seen.length,1);
+});
 test('Access walls, oversized pages, formats and redirect loops fail without importing',async()=>{
  await assert.rejects(download('https://example.test',fixture([{status:403}])),/paste its text/);
  await assert.rejects(download('https://example.test',fixture([{body:'x'.repeat(5000001)}])),/5 MB/);

@@ -25,10 +25,76 @@ function resumeCue(question,resume){
  }
  return best;
 }
-function priorTurns(them){
- const turns=state.rows.slice(-12);
- if(!turns.length)return "";
- return pane(bi("連續對話脈絡 · 最近 12 段","Conversation context · last 12 segments"),turns.map(t=>'<article class="history-line"><small>'+clock(t.ms)+' · '+(t.role==="candidate"?bi("我（麥克風）","Me (microphone)"):bi("面試官（系統音訊）","Interviewer (system audio)"))+'</small><p>'+esc(t.text)+'</p><p class="prior-translation">'+esc(t.translation||t.translationError||"")+'</p><p class="prior-answer">'+esc(t.answer)+'</p></article>').join(""));
+function statusLabel(value) {
+ const labels={
+   queued:["等待送出","Queued"],sent:["已送出","Sent"],streaming:["回答中","Writing"],
+   completed:["已完成","Complete"],failed:["失敗","Failed"],interrupted:["中斷","Interrupted"],
+   pending:["待翻譯","Translation pending"],cancelled:["尚未翻譯","Untranslated"],
+   unknown:["未記錄","Unrecorded"]
+ };
+ return labels[value]?bi(...labels[value]):"";
+}
+function roleName(role) {
+ return role==="candidate"?bi("我的實答","My answers"):role==="interviewer"?bi("面試官","Interviewer"):bi("待確認說話者","Unassigned speaker");
+}
+function priorTurns(){
+ const roles=["interviewer","candidate"];
+ if(state.rows.some(row=>row.role==="unknown"))roles.push("unknown");
+ return '<div class="speaker-history">'+roles.map(role=>'<section class="pane speaker-track"><h2>'+roleName(role)+'</h2><div id="log-'+role+'" class="speaker-log" tabindex="0" aria-label="'+roleName(role)+'"></div></section>').join("")+'</div>';
+}
+function historyLine(t){
+ const question=t.liveQuestion,failed=["failed","interrupted"].includes(question?.status);
+ const controls=state.active&&!state.offlineRun&&(t.role==="unknown"?
+   btn("assign-candidate-"+t.id,bi("這是我","This is me"))+" "+btn("assign-interviewer-"+t.id,bi("這是面試官","This is the interviewer")):
+   !state.transcriptOnly&&t.role==="interviewer"&&(failed||(!question&&!t.question))?btn("answer-now-"+t.id,failed?bi("重試這題","Retry this question"):bi("回答這段","Answer this turn")):"");
+ const clarify=state.active&&!state.offlineRun&&!state.transcriptOnly&&t.role==="interviewer"&&!question&&!t.question?
+   '<details><summary>'+bi("修正問題文字","Edit question")+'</summary><textarea data-question-edit="'+t.id+'" maxlength="4000" aria-label="'+bi("送給 AI 的問題","Question for AI")+'">'+esc(t.editedQuestion??t.text)+'</textarea>'+
+   btn("clarify-turn-"+t.id,bi("用修正後的問題回答","Answer edited question"))+'</details>':"";
+ return '<small>'+clock(t.ms)+(question?" · "+esc(statusLabel(question.status)):"")+'</small><p>'+esc(t.text)+'</p>'+
+   (t.translation||t.translationError?'<p class="prior-translation">'+esc(t.translation||localMessage(t.translationError))+'</p>':'')+
+   (t.answer||t.savedCue?.text?'<details><summary>'+T("回答建議")+'</summary><p>'+esc(t.answer||t.savedCue.text)+'</p></details>':'')+(controls||"")+clarify;
+}
+// Reuse transcript nodes, including open details, keyboard focus, and each speaker's scroll anchor.
+function captureHistory(){
+ const saved=new Map();
+ for(const log of document.querySelectorAll(".speaker-log")){
+   const atBottom=log.scrollHeight-log.clientHeight-log.scrollTop<4;
+   const first=!atBottom&&Array.from(log.children).find(el=>el.offsetTop+el.offsetHeight>log.scrollTop);
+   saved.set(log.id,{log,atBottom,anchor:first||null,offset:first?log.scrollTop-first.offsetTop:0,top:log.scrollTop,focus:log.contains(document.activeElement)?document.activeElement:null});
+ }
+ return saved;
+}
+function syncHistory(saved){
+ const lanes=new Map();
+ for(let log of document.querySelectorAll(".speaker-log")){
+   const old=saved.get(log.id);
+   if(old){log.replaceWith(old.log);log=old.log;}
+   lanes.set(log.id.slice(4),{log,old,count:0});
+ }
+ for(const row of state.rows){
+   const lane=lanes.get(row.role);
+   if(!lane)continue;
+   const {log}=lane;
+   let el=row.historyElement;
+   if(!el){
+     el=document.createElement("article");el.className="history-line";el.dataset.turn=String(row.id);
+     row.historyElement=el;
+   }
+   if(el.parentNode!==log){
+     const at=log.children[lane.count];log.insertBefore(el,at||null);
+   }
+   const stamp=[deskLocale(),state.active,!!row.question,row.text,row.translation,row.translationError,row.answer,row.savedCue?.text,row.liveQuestion?.status,row.role];
+   if(!row.historyStamp||stamp.some((v,i)=>v!==row.historyStamp[i])){
+     const open=el.querySelector("details")?.open;el.innerHTML=historyLine(row);
+     if(open&&el.querySelector("details"))el.querySelector("details").open=true;
+     row.historyStamp=stamp;
+   }
+   lane.count++;
+ }
+ for(const {log,old} of lanes.values()){
+   if(old?.focus?.isConnected)old.focus.focus({preventScroll:true});
+   log.scrollTop=!old||old.atBottom?log.scrollHeight:old.anchor?.parentNode===log?old.anchor.offsetTop+old.offset:old.top;
+ }
 }
 
 // A quick answer must fill the requested slot with a unique, verbatim résumé sentence.

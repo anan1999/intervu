@@ -24,9 +24,9 @@ app.whenReady().then(async()=>{
   async function cue(revision,status,text,meeting=id){
     w.webContents.send("desk-event",{evt:"realtimeCue",meeting,revision,ms:0,status,text});
     await run("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-    return run("document.getElementById('realtime-cue').textContent");
+    return run("[...document.querySelectorAll('#answer-feed .feed-body,#reading-cue,#realtime-cue')].filter(el=>el.checkVisibility() && el.textContent).map(el=>el.textContent)");
   }
-  assert.equal(await cue(1,"streaming","第一句"),"第一句");
+  assert.deepEqual(await cue(1,"streaming","第一句"),[]);
   assert.equal(await run("state.readingCue==null"),true);
   async function activity(active,role="candidate"){
     w.webContents.send("desk-event",{evt:"audio",type:"speechActivity",role,active,meeting:id});
@@ -36,20 +36,23 @@ app.whenReady().then(async()=>{
   const readingY=()=>run("document.getElementById('reading-cue').getBoundingClientRect().y");
   await activity(true);
   assert.equal(await run("state.readingCue==null"),true);
-  assert.equal(await cue(1,"streaming","第一句。"),"第一句。");
+  assert.deepEqual(await cue(1,"streaming","第一句。"),["第一句。"]);
   assert.equal(await run("state.readingCue.locked"),true);
-  assert.equal(await cue(1,"done","第一句。稍後補充。"),"第一句。稍後補充。");
+  await run("document.getElementById('hold-reading').click()");
+  const continuation=["第一句。","第一句。稍後補充。"];
+  assert.deepEqual(await cue(1,"done","第一句。稍後補充。"),continuation);
   assert.equal(await read(),"第一句。");
   const y=await readingY();
   await activity(false);
   assert.equal(await read(),"第一句。");
-  assert.equal(await cue(2,"listening",""),"");
-  assert.equal(await cue(1,"done","過期"),"");
-  assert.equal(await cue(2,"done","改口後。"),"改口後。");
-  assert.equal(await cue(3,"done","上場","other"),"改口後。");
+  assert.deepEqual(await cue(2,"listening",""),continuation);
+  assert.deepEqual(await cue(1,"done","過期"),continuation);
+  assert.deepEqual(await cue(2,"done","改口後。"),[...continuation,"改口後。"]);
+  assert.deepEqual(await cue(3,"done","上場","other"),[...continuation,"改口後。"]);
   assert.equal(await read(),"第一句。");
   assert.equal(await readingY(),y);
   assert.equal(await run("!!document.querySelector('#take-cue').getClientRects().length"),true);
+  await run("document.getElementById('take-cue').click()");assert.equal(await read(),continuation[1]);
   // The transcript redraw must preserve both actual DOM identity and keyboard focus.
   w.show();w.focus();w.webContents.focus();
   await run("const control=document.querySelector('#take-cue'); control.focus(); render()");
@@ -72,8 +75,8 @@ app.whenReady().then(async()=>{
   await run("state.active='';start(false)");
   assert.equal(await read(),"");
   const other="8".repeat(32);
-  assert.equal(await cue(1,"done","新場第一句。",other),"新場第一句。");
-  assert.equal(await cue(2,"done","新場第二句。",other),"新場第二句。");
+  assert.deepEqual(await cue(1,"done","新場第一句。",other),["新場第一句。"]);
+  assert.deepEqual(await cue(2,"done","新場第二句。",other),["新場第一句。","新場第二句。"]);
   assert.equal(await read(),"新場第一句。");
   assert.equal(await run("document.body.dataset.cueSize"),"large");
   await run("state.active=''; localStorage.setItem('desk-locale','en');page('review');");

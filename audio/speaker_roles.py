@@ -1,0 +1,57 @@
+"""Local two-speaker verification. The caller supplies session-only reference vectors."""
+import numpy as np
+import onnxruntime as ort
+
+
+class VoiceMatcher:
+    def __init__(self, model):
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        self.net = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
+        mel = lambda hz: 1127 * np.log1p(hz / 700)
+        bins = mel(np.arange(257) * 16000 / 512)
+        edges = np.linspace(mel(20), mel(8000), 82)
+        left = (bins - edges[:-2, None]) / (edges[1:-1] - edges[:-2])[:, None]
+        right = (edges[2:, None] - bins) / (edges[2:] - edges[1:-1])[:, None]
+        self.filters = np.maximum(0, np.minimum(left, right)).astype(np.float32)
+        self.window = np.hamming(400).astype(np.float32)
+
+    def embedding(self, pcm):
+        frames = np.lib.stride_tricks.sliding_window_view(pcm, 400)[::160]
+        frames = (frames - frames.mean(axis=1, keepdims=True)) * 32768
+        frames[:, 1:] -= .97 * frames[:, :-1]
+        frames[:, 0] *= .03
+        power = abs(np.fft.rfft(frames * self.window, n=512)) ** 2
+        feat = np.log(np.maximum(power @ self.filters.T, 1e-6)).astype(np.float32)
+        vec = self.net.run(None, {"feats": (feat - feat.mean(axis=0))[None]})[0].ravel()
+        return vec / max(np.linalg.norm(vec), 1e-9)
+
+    @staticmethod
+    def voiced(pcm):
+        size = len(pcm) // 320
+        if not size:
+            return pcm[:0]
+        frames = pcm[:size * 320].reshape(-1, 320)
+        return frames[np.mean(frames ** 2, axis=1) > .003 ** 2].ravel()
+
+    def enroll(self, pcm):
+        signal = self.voiced(pcm)
+        if len(signal) < 32000:
+            raise ValueError("需要至少兩秒清晰語音，請重錄 / Record at least two seconds of clear speech.")
+        return self.embedding(signal).tolist()
+
+    def role(self, pcm, refs):
+        signal = self.voiced(pcm)
+        if len(signal) < 16000:
+            return "unknown"
+        # Require agreement across windows; a speaker change must not label a whole clip.
+        length = min(len(signal), 32000)
+        edges = np.linspace(0, len(signal)-length, 1 + int(np.ceil((len(signal)-length)/16000)), dtype=int)
+        roles = set()
+        for start in edges:
+            v = self.embedding(signal[start:start+length])
+            mine, other = (float(np.dot(v, refs[k])) for k in ("candidate", "interviewer"))
+            if max(mine, other) < .52 or abs(mine-other) < .16:
+                return "unknown"
+            roles.add("candidate" if mine > other else "interviewer")
+        return roles.pop() if len(roles) == 1 else "unknown"

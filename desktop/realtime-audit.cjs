@@ -24,6 +24,10 @@ function append(root, id, cue) {
   if (!Number.isSafeInteger(cue.revision) || !Number.isFinite(cue.ms) || !cue.text?.trim()) return;
   const data = read(root, id);
   const stored = { revision: cue.revision, ms: cue.ms, text: cue.text, lang: cue.lang, status: cue.status };
+  if(Number.isSafeInteger(cue.questionId)){
+    Object.assign(stored,{questionId:cue.questionId,questionRevision:cue.questionRevision,attempt:cue.attempt,
+      sourceTurns:cue.sourceTurns,turn:cue.turn,directionZh:cue.directionZh,sources:cue.sources});
+  }
   const index = data.cues.findIndex(row => row.revision === cue.revision);
   if (index < 0) data.cues.push(stored);
   else {
@@ -33,7 +37,21 @@ function append(root, id, cue) {
   data.audit = null;
   save(root, id, data);
 }
+function remove(root,id){
+  const file=fileFor(root,id);
+  for(const target of [file,file+".tmp"]){
+    try{fs.unlinkSync(target);}catch(error){if(error.code!=="ENOENT")throw error;}
+  }
+}
 function contextFor(cue, turns) {
+  if(Number.isSafeInteger(cue.questionId)){
+    const ids=new Set(cue.sourceTurns||[cue.turn]);
+    const positions=turns.map((row,i)=>row.role==="interviewer"&&ids.has(row.id)?i:-1).filter(i=>i>=0);
+    if(!positions.length)return [];
+    const last=positions.at(-1);
+    return turns.filter((row,i)=>ids.has(row.id)||(i>=last-2&&i<=last+3))
+      .map(({id,role,ms,text})=>({id,role,ms,text,questionSource:ids.has(id)}));
+  }
   const speakers = turns.filter(row => row.role === "interviewer");
   if (!speakers.length) return [];
   const nearest = speakers.reduce((prev, row) => Math.abs(prev.ms - cue.ms) <= Math.abs(row.ms - cue.ms) ? prev : row);
@@ -92,7 +110,10 @@ async function audit(root, id, doc, request, options = {}) {
     const items = [];
     for (let start = 0; start < data.cues.length; start += 6) {
       const group = data.cues.slice(start, start + 6);
-      const evidence = { resume: doc.meeting.resume, cues: group.map(cue => ({ ...cue, transcript: contextFor(cue, doc.turns) })) };
+      const evidence = { resume: doc.meeting.resume, cues: group.map(cue => {
+        const question=doc.questions?.find(q=>q.questionId===cue.questionId&&q.revision===cue.questionRevision);
+        return {...cue,...(question?{question:question.text}:{}),transcript:contextFor(cue,doc.turns)};
+      }) };
       const response = await request("auditRealtime", { locale, model: options.model || "", effort: options.effort ?? "low", evidence });
       items.push(...validated(response, group, doc.meeting.resume));
     }
@@ -101,4 +122,4 @@ async function audit(root, id, doc, request, options = {}) {
     return result;
   } finally { reviewing.delete(key); }
 }
-module.exports = { read, append, audit };
+module.exports = { read, append, audit, remove };

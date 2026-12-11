@@ -20,6 +20,95 @@ async function poll(fn,limit=60000){
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
  await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(process.argv[4]==='offline'){
+   const assert=require('node:assert/strict');
+   await ev("window.autoRounds=[];window.addEventListener('desk-offline-audio',e=>{if(e.detail.role==='candidate')autoRounds.push([e.detail.round,state.readingCue?.revision,document.getElementById('reading-cue').textContent===state.rows.at(-1).text])})");
+   await click('[data-action=offline-start]');
+   await poll(()=>ev("state.offlineRun && state.rows.length===1 && !state.busy"));
+   assert.equal(await ev("document.querySelector('.rt-toolbar h2').textContent"),"演練回答範例");
+   assert.ok(await ev("parseFloat(getComputedStyle(document.querySelector('.speaker-log .history-line')).fontSize)<=14"));
+   await click('[data-action=offline-pause]');
+   await poll(()=>ev("state.offlinePaused && !state.busy"));
+   await click('[data-action=offline-pause]');
+   await poll(()=>ev("state.rows.length>=8 && !state.busy"),90000);
+   await click('[data-action=offline-pause]');
+   await poll(()=>ev("state.offlinePaused && !state.busy"));
+   await cmd('Emulation.setDeviceMetricsOverride',{width:1420,height:860,deviceScaleFactor:1,mobile:false});
+   await ev("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
+   assert.ok(await ev("document.getElementById('reading-question').textContent===state.rows[6].text && document.getElementById('reading-cue').textContent===state.rows[7].text && !state.readingPaused"));
+   if(await ev("!!document.getElementById('answer-feed')")){
+     const history=await ev("[...document.querySelectorAll('.feed-earlier .feed-body')].map(p=>p.textContent)");
+     assert.deepEqual(history,await ev("state.rows.filter(r=>r.role==='candidate').slice(0,3).map(r=>r.text)"));
+     assert.equal(await ev("document.querySelector('.reading-stack').childElementCount"),1);
+   }
+   const screen=await cmd('Page.captureScreenshot',{format:'png'});
+   fs.writeFileSync(out.replace(/\.json$/,'.png'),Buffer.from(screen.data,'base64'));
+   await click('[data-action=offline-pause]');
+   await poll(()=>ev("!state.busy && state.review?.meeting.kind==='offline' && document.querySelectorAll('#view audio').length===16"),180000);
+   const rounds=await ev("autoRounds");
+   assert.deepEqual(rounds,Array.from({length:8},(_,i)=>[i+1,i+1,true]));
+   const replay=await ev("({turns:state.review.turns.length,clips:document.querySelectorAll('#view audio').length})");
+   assert.deepEqual(replay,{turns:16,clips:16});
+   await ev("window.localTestEvents=[];desk.onEvent(e=>localTestEvents.push(e.evt))");
+   const meeting=await ev("desk.invoke('start',{title:'Local audio sample',demo:true,transcriptOnly:true})");
+   await poll(()=>ev("localTestEvents.includes('audioClosed')"),180000);
+   await ev("desk.invoke('stop')");
+   const summary=await ev("desk.invoke('summary',{id:"+JSON.stringify(meeting)+"})");
+   const result=await ev("desk.invoke('get',{id:"+JSON.stringify(meeting)+"})");
+   assert.equal(result.meeting.mode,'transcript');assert.equal(result.meeting.resume,'');assert.equal(result.meeting.job,'');
+   assert.deepEqual(result.turns.map(t=>t.role),['interviewer','candidate','interviewer']);
+   assert.ok(result.turns.every(t=>t.text.length && t.translationStatus==='disabled' && !t.answer && !t.translation));
+   assert.equal(result.questions.length,0);assert.ok(summary.includes(result.turns[0].text));
+   assert.deepEqual(errors,[]);
+   fs.writeFileSync(out,JSON.stringify({rounds,replay,transcriptTurns:result.turns.length,roles:result.turns.map(t=>t.role),summary:true}));
+   console.log('Saved guided practice replay and local two-channel fixture transcript without a provider.');
+   await cmd('Page.close');ws.close();return;
+ }
+ if(process.argv[4]==='system-review'){
+   const assert=require('node:assert/strict'),http=require('node:http');
+   const quote='I measured latency by replaying a fixed clip on the same device and comparing stage timings.';
+   let attempts=0;
+   const server=http.createServer(async(req,res)=>{
+     const chunks=[];for await(const c of req)chunks.push(c);
+     const {messages}=JSON.parse(Buffer.concat(chunks));const prompt=messages[0].content;
+     let text='測試翻譯。';
+     if(prompt.includes('fragments')){
+       if(++attempts===1){res.writeHead(503);res.end();return;}
+       text=JSON.stringify({fragments:[quote],next:'measurement'});
+     }else if(prompt.includes('INTEGER ids'))text='[1,2,3]';
+     res.writeHead(200,{'Content-Type':'text/event-stream'});
+     res.end('data: '+JSON.stringify({choices:[{delta:{content:text},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+   });
+   await new Promise(r=>server.listen(0,'127.0.0.1',r));
+   try{
+     await ev('window.desk.invoke("saveConfig",'+JSON.stringify({provider:'local',url:'http://127.0.0.1:'+server.address().port+'/v1',model:'fixture'})+')');
+     await click('[data-action=fixture]');
+     await poll(()=>ev('state.active && state.rows.length===3 && document.querySelector("[data-action^=answer-now-]") && state.rows.some(r=>r.liveQuestion?.status==="failed")'),120000);
+     const failed=await ev('state.rows.find(r=>r.liveQuestion?.status==="failed").id');
+     await click('[data-action=answer-now-'+failed+']');
+     await poll(()=>ev('state.rows.filter(r=>r.liveQuestion?.status==="completed").length===2'),45000);
+     assert.equal(await ev('state.rows.find(r=>r.id==='+failed+').liveQuestion.attempt'),2);
+     const doc=await ev('window.desk.invoke("get",{id:state.active})');
+     assert.equal(doc.questions.length,2);
+     assert.ok(doc.questions.every(q=>q.sourceTurns.includes(q.turn)&&q.status==='completed'));
+     assert.ok(doc.turns.filter(t=>t.role==='interviewer').every(t=>t.sources.some(s=>s.quote.includes('fixed clip'))));
+     await click('[data-action=stop]');
+     await poll(()=>ev('!!state.review?.meeting?.summary && !state.busy'));
+     await cmd('Page.reload');
+     await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+     await click('[data-page=review]');
+     await poll(()=>ev('!!state.review?.meeting?.summary'));
+     assert.equal(await ev('state.review.questions.length'),2);
+     const id=doc.meeting.id;
+     assert.ok(await ev("window.desk.invoke('deleteMeeting',{id:"+JSON.stringify(id)+"}).then(()=>false,()=>true)"));
+     await ev("window.desk.invoke('deleteMeeting',{id:"+JSON.stringify(id)+",confirmed:true})");
+     assert.equal(await ev("(async()=>(await window.desk.invoke('history')).length)()"),0);
+     assert.equal(errors.length,0);
+     fs.writeFileSync(out,JSON.stringify({passed:true,roles:doc.turns.map(t=>t.role),questions:doc.questions.map(q=>({attempt:q.attempt,status:q.status})),provider:'loopback mock',attempts},null,2));
+     console.log('Passed Electron fixture audio, ASR, failed request, manual retry, stable history, reload, and deletion.');
+   }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
+   await cmd('Page.close');ws.close();return;
+ }
  if(process.argv[4]==='long'){
    const assert=require('node:assert/strict'),http=require('node:http');
    const quote='I prototyped a folding hinge.',question='What did you prototype?';

@@ -1,17 +1,27 @@
 # Run at the repo root in 64-bit PowerShell. Requires Python 3.11 x64, .NET 10 SDK, 7-Zip.
 [CmdletBinding()]
-param([string]$Dotnet = 'dotnet', [string]$Python = 'python', [string]$SevenZip = "$env:ProgramFiles\7-Zip\7z.exe")
+param([string]$Dotnet = 'dotnet', [string]$Python = 'python', [string]$SevenZip = "$env:ProgramFiles\7-Zip\7z.exe",
+      [string]$OutputDirectory = 'dist')
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
 $build=Join-Path $root '.build'
 $cache=Join-Path $build 'cache'
-$stage=Join-Path $build 'stage'
-$payload=Join-Path $build 'installer-payload'
+$buildId=[guid]::NewGuid().ToString("N")
+$stage=Join-Path $build "release-stage-$buildId"
+$payload=Join-Path $build "installer-payload-$buildId"
 $assets=Join-Path $payload 'resources'
-$dist=Join-Path $root 'dist'
+$dist=[IO.Path]::GetFullPath((Join-Path $root $OutputDirectory))
 New-Item -ItemType Directory -Force $cache,$stage,$dist | Out-Null
 function Fetch([string]$url,[string]$file,[string]$sha) {
+  # Only copy a cached development model when its exact release digest matches.
+  if($file.StartsWith($stage+[IO.Path]::DirectorySeparatorChar) -or $file.StartsWith("$stage/")){
+    $cached=Join-Path "$build/stage" $file.Substring($stage.Length+1)
+    if((Test-Path -LiteralPath $cached) -and (Get-FileHash -LiteralPath $cached).Hash -eq $sha){
+      Copy-Item -LiteralPath $cached -Destination $file
+      return
+    }
+  }
   if (!(Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $sha) {
     & curl.exe -fsSL --retry 2 -o "$file.part" $url
     if($LASTEXITCODE -or (Get-FileHash -LiteralPath "$file.part").Hash -ne $sha){throw "Download integrity failed for $file"}
@@ -27,7 +37,7 @@ Fetch 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip' "
 Fetch 'https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-win32-x64.zip' "$cache/electron.zip" '911CF1D9F6F0AF55971F53A3E316B5C22706EABA6C54095F976446932C3CFD82'
 Fetch 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z' "$cache/nsis.7z" '9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA'
 if(!(Test-Path "$stage/python/python.exe")){Expand-Archive -Force "$cache/python.zip" "$stage/python"}
-if(!(Test-Path "$build/electron/electron.exe")){Expand-Archive -Force "$cache/electron.zip" "$build/electron"}
+Expand-Archive -LiteralPath "$cache/electron.zip" -DestinationPath $payload
 if(!(Test-Path "$build/nsis/makensis.exe")){
   & $SevenZip x -y "$cache/nsis.7z" "-o$build/nsis" | Out-Null
   if($LASTEXITCODE){throw 'NSIS extraction failed'}
@@ -52,6 +62,8 @@ $hashes=@{
   'vocabulary.txt'='34CE3FE1C5041027B3F8D42912270993F986DBC4BB34CF27F951E34A1E453913'
 }
 foreach($n in $hashes.Keys){Fetch "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/$n" "$model/$n" $hashes[$n]}
+$speaker=New-Item -ItemType Directory -Force "$stage/models/speaker"
+Fetch 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34/resolve/ff1ac5b/voxceleb_resnet34.onnx' "$speaker/resnet34.onnx" '9FEA6516D7AD6BF0A76C7689F5A49B65D330FAD6DDE96C91BB4435FFBFE056A1'
 $streamName='sherpa-onnx-streaming-zipformer-small-bilingual-zh-en-2023-02-16'
 $streamDir=New-Item -Force -ItemType Directory "$stage/models/stream-zh-en"
 $streamHashes=@{
@@ -73,27 +85,35 @@ if(!(Test-Path "$stage/stream-engine/sherpa_onnx-1.12.40.dist-info/METADATA") -o
 }
 & $Dotnet publish core/Intervu.csproj -c Release -r win-x64 --self-contained true -o "$stage/core"
 if($LASTEXITCODE){throw 'Core publish failed'}
-if(Test-Path $payload){$payload=Join-Path $build ("installer-payload-"+[guid]::NewGuid().ToString("N"));$assets=Join-Path $payload 'resources'}
 New-Item -Force -ItemType Directory $payload,$assets | Out-Null
-SyncDir "$build/electron" $payload
 Move-Item -LiteralPath "$payload/electron.exe" -Destination "$payload/Intervu Desk.exe"
 New-Item -ItemType Directory -Force "$assets/app","$assets/sample","$assets/licenses" | Out-Null
-foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','self-practice.cjs','question-consistency.cjs','practice-review.cjs','interviewer-voice.cjs','url-import.cjs','practice-ui.js','i18n.js','live-cues.js','realtime.cjs','realtime-audit.cjs','renderer.js','desk.css','index.html')){
+foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','self-practice.cjs','question-consistency.cjs','practice-review.cjs','interviewer-voice.cjs','url-import.cjs','practice-ui.js','offline-practice.js','offline-session.cjs','i18n.js','live-cues.js','realtime.cjs','realtime-guard.cjs','interview-questions.cjs','question-session.cjs','provider-policy.cjs','realtime-audit.cjs','renderer.js','desk.css','index.html')){
   Copy-Item -LiteralPath "$root/desktop/$file" -Destination "$assets/app"
 }
 foreach($d in @('core','python','models','stream-engine')){SyncDir "$stage/$d" "$assets/$d"}
-foreach($file in @('profile.json','turns.json','question.wav','response.wav','followup.wav')){
+$practiceFiles=foreach($track in @('edge','embedded','data','product')){
+  foreach($round in 1..8){foreach($speaker in @('q','a')){'offline-{0}-{1:D2}-{2}.wav' -f $track,$round,$speaker}}
+}
+foreach($file in (@('profile.json','turns.json','question.wav','response.wav','followup.wav','practice-topics.json')+$practiceFiles)){
   Copy-Item -LiteralPath "$root/sample/$file" -Destination "$assets/sample"
 }
 foreach($file in @('InterviewCopilot-MIT.txt','jt-live-whisper-Apache-2.0.txt','Whisper-Base-Model.md','Whisper-MIT.txt')){
   Copy-Item -LiteralPath "$root/licenses/$file" -Destination "$assets/licenses"
 }
 New-Item -Type Directory -Force "$assets/audio","$assets/design-demos/business" | Out-Null
-Copy-Item -LiteralPath audio/worker.py,audio/streaming.py,audio/web_document.py -Destination "$assets/audio"
+Copy-Item -LiteralPath audio/worker.py,audio/streaming.py,audio/web_document.py,audio/speaker_roles.py -Destination "$assets/audio"
 Copy-Item -LiteralPath LICENSE,THIRD-PARTY.md -Destination "$assets/licenses"
 Copy-Item -LiteralPath design-demos/type.css -Destination "$assets/design-demos"
 foreach($file in @('studio.css','studio.js','desk.html')){Copy-Item -LiteralPath "design-demos/business/$file" -Destination "$assets/design-demos/business"}
-$buildId=[guid]::NewGuid().ToString("N")
+$files=@(Get-ChildItem -LiteralPath $payload -Recurse -File)
+$unexpected=@($files | Where-Object {
+  $_.Name -match '^(\.env($|\.)|provider\.json$|desk\.sqlite|replay\.json$|draft\.json$)' -or
+    $_.Extension -in @('.pdf','.docx','.webm','.sqlite3','.sqlite','.db') -or
+    ($_.Extension -eq '.wav' -and $_.DirectoryName -ne (Join-Path $assets 'sample'))
+})
+if($unexpected.Count){throw "Release payload contains unexpected personal-data file types. Review the staging directory."}
+$files | ForEach-Object {$_.FullName.Substring($payload.Length+1)} | Sort-Object | Set-Content -Encoding UTF8 "$dist/payload-files.txt"
 $list="$build/uninstall-$buildId.nsh"
 $entries=@(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {'Delete "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
 $entries+=@(Get-ChildItem -LiteralPath $payload -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {'RMDir "$INSTDIR\'+$_.FullName.Substring($payload.Length+1)+'"'})
@@ -104,4 +124,12 @@ $out="$dist/Intervu-Desk-$version-win-x64-Setup.exe"
 if($LASTEXITCODE){throw 'NSIS build failed'}
 Move-Item -Force -LiteralPath "$build/Intervu-$buildId.exe" -Destination $out
 (Get-FileHash -LiteralPath $out).Hash.ToLower()+'  '+[IO.Path]::GetFileName($out) | Set-Content -Encoding ascii "$dist/SHA256SUMS.txt"
+# Keep the documented development entry point and offline test runners usable
+# after a clean checkout. This mirror is never an input to release file copying.
+foreach($d in @('core','python','models','stream-engine')){
+  SyncDir "$stage/$d" "$build/stage/$d"
+}
+if(!(Test-Path "$build/electron/electron.exe")){
+  Expand-Archive -LiteralPath "$cache/electron.zip" -DestinationPath "$build/electron"
+}
 Write-Output $out

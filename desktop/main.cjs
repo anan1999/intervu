@@ -8,6 +8,12 @@ const python=path.join(runtime,"python","python.exe");
 const worker=path.join(content,"audio","worker.py");
 const rehearsal=require("./rehearsal.cjs");
 const {RealtimeHints}=require("./realtime.cjs");
+const {InterviewQuestions}=require("./interview-questions.cjs");
+const {QuestionSession}=require("./question-session.cjs");
+const {authorizeText,authorizeRealtime}=require("./provider-policy.cjs");
+let questionSession=null;
+let captureOrigin=null;
+let voices={},voiceMic=null,manualQuestion=null;
 const audits=require("./realtime-audit.cjs");
 const practiceDir=()=>path.join(app.getPath("userData"),"rehearsals");
 async function getMeeting(id){
@@ -15,7 +21,16 @@ async function getMeeting(id){
   const doc=await request("get",{meeting:id});
   return {...doc,...audits.read(app.getPath("userData"),id)};
 }
-let practicing=false;
+let practicing=false,offlineSession=null,offlineWrites=Promise.resolve();
+function offlineWork(p,perform){
+  const session=offlineSession;
+  if(!session||p.id!==session.manifest.id)throw Error("Offline session is no longer active.");
+  const work=offlineWrites.then(()=>{
+    if(offlineSession!==session)throw Error("Offline session has ended.");
+    return perform(session);
+  });
+  offlineWrites=work.catch(()=>{});return work;
+}
 const modelPath=path.join(runtime,"models","whisper-base");
 let win,core,active=null,capture=null,probe=null,nextId=0,starting=false,ending=false,hints=null;
 const pending=new Map();
@@ -31,7 +46,9 @@ function engine(){
   const child=spawn(path.join(runtime,"core","Intervu.Core.exe"),[],{windowsHide:true,env:workerEnv({INTERVU_DATA:app.getPath("userData")}),stdio:["pipe","pipe","pipe"]});
   core=child;
   readline.createInterface({input:child.stdout}).on("line",line=>{
-    try{const msg=JSON.parse(line);if(msg.evt){send(msg);return;}
+    try{const msg=JSON.parse(line);if(msg.evt){
+      if(msg.evt==="questionStatus"&&msg.meeting===active)questionSession?.observe(msg);
+      send(msg);return;}
       const entry=pending.get(msg.rid);if(!entry)return;pending.delete(msg.rid);
       msg.error?entry.reject(Error(msg.error)):entry.resolve(msg.value);
     }catch{send({evt:"warning",message:"場次服務發出無效訊息。"});}
@@ -58,13 +75,14 @@ function publicConfig(){
     const data=JSON.parse(fs.readFileSync(path.join(base,"models_cache.json"),"utf8"));
     catalog=data.models.filter(m=>m.visibility==="list"&&typeof m.slug==="string").map(m=>({id:m.slug,levels:(m.supported_reasoning_levels||[]).map(x=>x.effort)}));
   }catch{/* Manual IDs also work without a cached catalog. */}
-  return {effort:"low",realtime:false,realtimeLang:"zh",...v,hasKey:!!sealed,
+  return {effort:"low",realtime:false,realtimeLang:"zh",...v,grantOnly:v.grantOnly!==false,hasKey:!!sealed,
     hasRealtimeKey:!!(realtimeSealed||process.env.OPENAI_API_KEY),catalog};
 }
 const practiceRequest=(op,args)=>request(op,{...args,configured:true});
 async function applyConfig(v){
+  authorizeText(v);
   const key=v.provider==="openai"&&v.sealed?safeStorage.decryptString(Buffer.from(v.sealed,"base64")):"";
-  return request("config",{provider:v.provider,url:v.url,model:v.model,effort:v.effort??"low",key});
+  return request("config",{provider:v.provider,url:v.url,model:v.model,effort:v.effort??"low",grantOnly:v.grantOnly!==false,key});
 }
 function audio(args,lineHandler){
   const child=spawn(python,["-u","-B",worker,...args],{windowsHide:true,stdio:["pipe","pipe","pipe"],env:workerEnv({HF_HUB_OFFLINE:"1",PYTHONUTF8:"1"})});
@@ -82,45 +100,158 @@ async function start(p){
   if(active||starting||ending||probe||practicing)throw Error("請先完成目前的面試或音源檢查");starting=true;
   let stream=null,id=null;
   try{
-    const cfg=config();
-    if(![p.resume,p.job].every(s=>typeof s==="string"&&s.trim().length&&s.length<=100000))
+    const transcriptOnly=p.transcriptOnly===true;
+    const cfg=transcriptOnly?{}:config();
+    const shared=p.shared===true&&!p.demo;
+    if(shared&&(!voices.candidate||!voices.interviewer||voiceMic!==Number(p.mic)))
+      throw Error("請用目前的麥克風分別錄製雙方的聲音 / Sample both speakers with the selected microphone.");
+    if(!transcriptOnly&&![p.resume,p.job].every(s=>typeof s==="string"&&s.trim().length&&s.length<=100000))
       throw Error("Add a résumé and job description / 請填入履歷和職缺，各限十萬字元");
-    await applyConfig(cfg);
-    if(cfg.realtime===true){
+    if(!transcriptOnly)await applyConfig(cfg);
+    let displayRevision=0,requests=0,tokens=0,reconnecting=null;
+    const cap=40;
+    const usage=()=>send({evt:"realtimeUsage",meeting:id,requests,tokens});
+    function newStream(){
+      authorizeRealtime(cfg);
+      if(requests>=cap)throw Error("已達本場提示上限 / Session response limit reached.");
       const key=cfg.realtimeSealed?safeStorage.decryptString(Buffer.from(cfg.realtimeSealed,"base64")):process.env.OPENAI_API_KEY;
-      stream=new RealtimeHints({key,resume:p.resume,job:p.job,lang:cfg.realtimeLang,
-        onCue:e=>{if(id&&active===id)send({...e,evt:"realtimeCue",meeting:id});},
+      return new RealtimeHints({key,resume:p.resume,job:p.job,lang:cfg.realtimeLang,verifiedTurns:true,
+        initialRevision:displayRevision,maxResponses:cap-requests,
+        onDispatch:()=>{if(requests>=cap)return false;requests++;usage();return true;},
+        onUsage:u=>{tokens+=Number(u.total_tokens)||0;usage();},
+        onCue:e=>{if(id&&active===id){
+          displayRevision=Math.max(displayRevision,e.revision||0);
+          questionSession?.cue(e);
+          send({...e,evt:"realtimeCue",meeting:id});
+        }},
         onSave:cue=>{
           try{audits.append(app.getPath("userData"),id,cue);}
           catch{send({evt:"warning",message:"Unable to save the live hint / 即時提示未能存入回放"});}
         }});
-      await stream.open();
     }
-    id=await request("start",{resume:p.resume,job:p.job,title:p.title,realtime:!!stream});
+    let connectionError="";
+    if(cfg.realtime===true){
+      stream=newStream();
+      try{await stream.open();}
+      catch(error){connectionError=error.message;stream.close();}
+    }
+    id=await request("start",{transcriptOnly,resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,title:p.title,realtime:!!stream,desktopQuestions:true});
     active=id;hints=stream;
+    captureOrigin=null;
+    if(connectionError)send({evt:"warning",meeting:id,message:connectionError+" · 逐字稿將繼續記錄，可從問題重試 / Transcript remains active; retry from the question."});
     const args=p.demo?["fixture","--fixture",path.join(content,"sample","turns.json")]:["live","--mic",String(p.mic),"--loop",String(p.loop)];
-    args.push("--model",modelPath,"--them",p.demo?"en":p.them,"--me",p.demo?"zh":p.me);
+    args.push("--model",modelPath,"--them",shared?"auto":p.demo?"en":p.them,"--me",shared?"auto":p.demo?"zh":p.me);
     if(stream)args.push("--realtime");
+    if(shared)args.push("--shared");
+    const report=e=>send({evt:"warning",meeting:id,message:e.message});
+    const session=new QuestionSession({meeting:id,request,onError:report,dispatch:async(q,manual)=>{
+      if(id!==active||ending)throw Error("Interview is closing.");
+      if(!stream){await request("suggestTurn",{...q,meeting:id,question:q.text});return;}
+      if(manual&&stream.generating?.turn?.ms>q.ms)
+        throw Error("請等目前提示完成後再重試舊題。 / Retry the older question after the current hint finishes.");
+      if(!stream.ready&&manual){
+        if(!reconnecting){
+          const replacement=newStream();
+          reconnecting=replacement.open().then(()=>{
+            if(active!==id||ending){replacement.close();throw Error("Interview is closing.");}
+            stream=replacement;hints=replacement;
+            for(const row of recentSpeech)stream.candidate(row);
+          }).finally(()=>{reconnecting=null;});
+        }
+        await reconnecting;
+      }
+      if(!stream.confirmed(q))throw Error("本題未送出，可按重試。 / Question unavailable. Select retry.");
+    }});
+    questionSession=session;
+    const recentSpeech=[];
+    const questions=new InterviewQuestions(q=>session.submit(q));
+    manualQuestion=transcriptOnly?null:async(turn,edited)=>{
+      const doc=await request("get",{meeting:id});
+      const row=doc.turns.find(t=>t.id===turn&&t.role==="interviewer");
+      if(!row||id!==active||ending)throw Error("Select an interviewer segment.");
+      const q=session.byTurn.get(turn)??(questions.pending?.turn===turn?questions.pending:
+        {turn:row.id,text:row.text,ms:row.ms,end:row.ms,questionId:row.id,revision:1,sourceTurns:[row.id]});
+      if(edited!==undefined&&(typeof edited!=="string"||!edited.trim()||edited.length>4000||session.byTurn.has(turn)))
+        throw Error("只可修正尚未送出的問題 / Edit an unsent question.");
+      if(!await session.submit(edited===undefined?q:{...q,text:edited.trim(),manualEdited:true},true))
+        throw Error("請查看此題的送出狀態 / Check this question’s delivery status.");
+    };
+    let writes=Promise.resolve();
     const run=audio(args,v=>{
+      if(id!==active)return;
+      if(v.type==="ready"&&!p.demo)captureOrigin=performance.now()-(v.ms||0);
       if(v.type==="pcm"){stream?.audio(v);return;}
-      if(v.type==="speechActivity")stream?.activity(v);
-      if(v.type==="segment"){stream?.candidate(v);request("segment",{meeting:id,...v}).catch(e=>send({evt:"warning",message:e.message}));}
+      if(v.type==="speechActivity"){
+        stream?.activity(v);
+        writes=writes.then(()=>questions.activity(v)).catch(report);
+      }
+      if(["clipPending","clipEmpty","gap"].includes(v.type)){
+        writes=writes.then(async()=>{
+          questions.clip({...v,shared});
+          if(v.type==="gap")await request("captureGap",{meeting:id,role:v.role,ms:v.ms,end:v.endMs,reason:v.reason});
+        }).catch(report);
+        return;
+      }
+      if(v.type==="segment"){
+        recentSpeech.push(v);if(recentSpeech.length>12)recentSpeech.shift();
+        stream?.candidate(v);
+        writes=writes.then(async()=>{
+          const turn=await request("segment",{meeting:id,...v});
+          if(!transcriptOnly)questions.segment({...v,turn,shared});
+        }).catch(report);
+      }
       else send({...v,evt:"audio",meeting:id});
     });
+    if(shared)run.child.stdin.write(JSON.stringify(voices)+"\n");
+    voices={};voiceMic=null;
     capture=run.child;
-    run.done.catch(e=>{stream?.close();send({evt:"warning",message:e.message});}).finally(()=>{capture=null;send({evt:"audioClosed",meeting:id});});
-    capture.completion=run.done.catch(()=>{});
+    capture.completion=run.done.catch(e=>{stream?.close();report(e);}).finally(async()=>{
+      await writes;
+      questions.flush();
+      questions.close();if(capture===run.child)capture=null;send({evt:"audioClosed",meeting:id});
+    });
     return id;
   }catch(err){stream?.close();if(id&&active===id){await request("finish",{meeting:id});active=null;hints=null;}throw err;}
   finally{starting=false;}
 }
 async function stop(){
   if(!active||ending)throw Error("沒有可結束的面試");ending=true;const id=active;
-  try{hints?.close();hints=null;if(capture){const c=capture;c.stdin.end("\n");await c.completion;}await request("finish",{meeting:id});active=null;return id;}
-  finally{ending=false;}
+  try{hints?.close();hints=null;await questionSession?.close();if(capture){const c=capture;c.stdin.end("\n");await c.completion;}await request("finish",{meeting:id});active=null;return id;}
+  finally{manualQuestion=null;questionSession=null;ending=false;}
 }
 async function dispatch(op,p){
   switch(op){
+    case "offlineBegin":{
+      if(active||starting||ending||probe||practicing)throw Error("Finish the current session first.");
+      practicing=true;
+      try{
+        offlineSession=await require("./offline-session.cjs").openSession(practiceDir(),path.join(content,"sample"),p.topic,p.locale);
+        return offlineSession.manifest;
+      }catch(e){practicing=false;throw e;}
+    }
+    case "offlineRecord":return offlineWork(p,s=>s.record(p.slot,p.ms));
+    case "offlineFinish":return offlineWork(p,async s=>{
+      const id=await s.finish();offlineSession=null;practicing=false;return id;
+    });
+    case "voiceSample":{
+      if(active||starting||ending||probe||practicing)throw Error("Finish the current operation first.");
+      if(!["candidate","interviewer"].includes(p.role)||!Number.isInteger(Number(p.mic)))throw Error("Invalid voice sample.");
+      practicing=true;
+      try{
+        const mic=Number(p.mic);if(voiceMic!==mic){voices={};voiceMic=mic;}
+        delete voices[p.role];
+        let vector;
+        const run=audio(["voiceSample","--model",modelPath,"--mic",String(mic)],v=>{
+          if(v.type==="sampleReady")send({evt:"sampleReady",role:p.role});
+          if(v.type==="voiceSample")vector=v.vector;
+        });
+        await run.done;
+        if(!Array.isArray(vector)||vector.length!==256||!vector.every(Number.isFinite))throw Error("Invalid sample.");
+        const other=voices[p.role==="candidate"?"interviewer":"candidate"];
+        if(other&&vector.reduce((n,x,i)=>n+x*other[i],0)>.65)throw Error("兩個聲音太接近，請分開重錄 / Voices too similar. Record separately.");
+        voices[p.role]=vector;return Object.keys(voices);
+      }finally{practicing=false;}
+    }
     case "selfSpeak":case "selfRetry":case "selfLoad":case "selfBegin":case "selfConfirm":case "selfRecord":case "selfDiscard":{
       if(active||starting||ending||probe||practicing)throw Error("請先完成目前場次");
       practicing=true;
@@ -136,9 +267,13 @@ async function dispatch(op,p){
       const prior=config();const sealed=p.key?safeStorage.encryptString(p.key).toString("base64"):(p.forget?"":prior.sealed);
       const realtimeSealed=p.realtimeKey?safeStorage.encryptString(p.realtimeKey.trim()).toString("base64"):(p.forgetRealtimeKey?"":prior.realtimeSealed||"");
       const v={provider:p.provider,url:p.url,model:p.model,effort:p.effort??"low",sealed,realtimeSealed,
+        grantOnly:(p.grantOnly??prior.grantOnly)!==false,
         realtime:(p.realtime??prior.realtime)===true,realtimeLang:(p.realtimeLang??prior.realtimeLang)==="en"?"en":"zh"};
+      // Enabling cost protection must succeed even on a previously metered
+      // profile. Retain the provider selection and enforce policy on every use.
+      if(v.grantOnly)v.realtime=false;
       if(v.realtime&&!realtimeSealed&&!process.env.OPENAI_API_KEY)throw Error("Set a Realtime API key / 請先設定即時提示金鑰");
-      await applyConfig(v);
+      if(!(v.grantOnly&&v.provider==="openai"))await applyConfig(v);
       const file=cfgFile();fs.writeFileSync(file+".tmp",JSON.stringify(v));fs.renameSync(file+".tmp",file);
       return publicConfig();
     }
@@ -182,6 +317,16 @@ async function dispatch(op,p){
       const {filePaths,canceled}=await dialog.showOpenDialog(win,{properties:["openFile"],filters:[{name:p.locale==="en"?"Résumé or job description":"履歷或職缺",extensions:["pdf","docx","txt","md"]}]});
       return canceled?null:(await onceAudio(["document","--path",filePaths[0]],"document")).text;
     }
+    case "assignSpeaker":
+      if(!active||ending||active!==p.meeting)throw Error("Interview no longer active.");
+      return request("assignSpeaker",{meeting:active,turn:p.turn,speaker:p.speaker});
+    case "answerNow":
+      if(!active||ending||active!==p.meeting||!manualQuestion)throw Error("Interview no longer active.");
+      await manualQuestion(p.turn,p.edited);return true;
+    case "cueVisible":
+      if(p.meeting!==active||captureOrigin===null||ending)return false;
+      return request("cueVisible",{meeting:active,questionId:p.questionId,revision:p.revision,attempt:p.attempt,
+        ms:Math.round(performance.now()-captureOrigin)});
     case "sample":return JSON.parse(fs.readFileSync(path.join(content,"sample","profile.json"),"utf8"));
     case "start":return start(p);
     case "stop":return stop();
@@ -196,6 +341,20 @@ async function dispatch(op,p){
     }
     case "history":return [...await rehearsal.history(practiceDir()),...await request("history")];
     case "get":return getMeeting(p.id);
+    case "retryTranslation":
+      if(active||starting||ending||practicing)throw Error("請先結束本場 / Finish the current session.");
+      await applyConfig(config());return request("retryTranslation",{meeting:p.id,turn:p.turn});
+    case "deleteMeeting":{
+      if(p.confirmed!==true||active||starting||ending||practicing||typeof p.id!=="string")throw Error("Confirm removal of a saved meeting.");
+      if(p.id.startsWith("practice:")){
+        practicing=true;
+        try{await rehearsal.remove(practiceDir(),p.id);return true;}finally{practicing=false;}
+      }
+      if(!/^[0-9a-f]{32}$/i.test(p.id))throw Error("Invalid meeting.");
+      // Remove the sidecar first. A failed database deletion remains visible and retryable.
+      audits.remove(app.getPath("userData"),p.id);
+      return request("deleteMeeting",{meeting:p.id});
+    }
     case "realtimeAudit":{
       if(active||starting||ending||practicing||p.id.startsWith("practice:"))throw Error("請先結束本場面試");
       const cfg=config();
@@ -205,15 +364,17 @@ async function dispatch(op,p){
           {locale:p.locale,model:cfg.provider==="codex"?cfg.model:"",effort:cfg.provider==="codex"?cfg.effort:"low"});
       }finally{practicing=false;}
     }
-    case "summary":if(active)throw Error("請先保存面試");await applyConfig(config());return request("summary",{meeting:p.id});
+    case "summary":if(active)throw Error("請先保存面試");if((await getMeeting(p.id)).meeting.mode!=="transcript")await applyConfig(config());return request("summary",{meeting:p.id});
     case "export":{
-      const {meeting,turns}=await getMeeting(p.id);
+      const {meeting,turns,gaps=[]}=await getMeeting(p.id);
       const en=p.locale==="en";
       const out=await dialog.showSaveDialog(win,{defaultPath:"intervu-"+meeting.id.slice(0,8)+".md",filters:[{name:"Markdown",extensions:["md"]}]});
       if(out.canceled)return false;
       const stamp=n=>new Date(n).toISOString().slice(11,19);
-      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="candidate"?(meeting.kind==="practice"?(en?"Simulated candidate":"模擬應試者"):(en?"Me":"我")):(en?"Interviewer":"面試官"))+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(meeting.kind==="practice"&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
-      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+(en?"\n\n## Transcript\n\n":"\n\n## 逐字稿\n\n")+text+(en?"\n\n## Summary\n\n":"\n\n## 摘要\n\n")+(en&&meeting.coach?[meeting.coach.quote,meeting.coach.reasonEn,meeting.coach.drillEn].join("\n"):meeting.summary)+require("./self-practice.cjs").scoreMarkdown(meeting.score,en)+require("./practice-review.cjs").markdown(meeting,en),"utf8");return true;
+      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="unknown"?(en?"Unassigned speaker":"說話者待確認"):t.role==="candidate"?(["offline","practice"].includes(meeting.kind)?(en?"Simulated candidate":"模擬應試者"):(en?"Me":"我")):(en?"Interviewer":"面試官"))+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(["offline","practice"].includes(meeting.kind)&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
+      const missing=gaps.length?(en?"\n\n## Capture gaps\n\n":"\n\n## 收音缺口\n\n")+gaps.map(g=>
+        `- [${stamp(g.ms)}–${stamp(g.end)}] ${g.role} · ${g.reason}`).join("\n"):"";
+      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+(en?"\n\n## Transcript\n\n":"\n\n## 逐字稿\n\n")+text+missing+(en?"\n\n## Summary\n\n":"\n\n## 摘要\n\n")+(en&&meeting.coach?[meeting.coach.quote,meeting.coach.reasonEn,meeting.coach.drillEn].join("\n"):meeting.summary)+require("./self-practice.cjs").scoreMarkdown(meeting.score,en)+require("./practice-review.cjs").markdown(meeting,en),"utf8");return true;
     }
     default:throw Error("未知操作");
   }
@@ -224,6 +385,8 @@ app.whenReady().then(()=>{
     respond(contents===win.webContents&&permission==="media"&&details.isMainFrame&&details.mediaTypes?.length===1&&details.mediaTypes[0]==="audio");
   });
   ipcMain.handle("desk",(event,op,p)=>{if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw Error("無效視窗");return dispatch(op,p);});
+  win.webContents.on("did-start-navigation",(_event,_url,inPlace,isMain)=>{if(isMain&&!inPlace&&offlineSession){offlineSession=null;practicing=false;}});
+  win.webContents.on("render-process-gone",()=>{if(offlineSession){offlineSession=null;practicing=false;}});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   win.webContents.on("will-navigate",e=>e.preventDefault());
   win.on("close",e=>{if(active||starting||ending||practicing){e.preventDefault();send({evt:"warning",message:practicing?"演練完成後即可關閉視窗。":"請先按「結束並保存」，再關閉視窗。"});}});

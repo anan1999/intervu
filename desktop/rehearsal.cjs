@@ -49,6 +49,14 @@ async function read(root,id){
  });
  return result;
 }
+async function remove(root,id){
+ const folder=folderFor(root,id);
+ const [parent,target]=await Promise.all([fs.realpath(root),fs.realpath(folder)]);
+ if(path.dirname(target)!==parent||path.basename(target)!==path.basename(folder)||
+    (await fs.lstat(folder)).isSymbolicLink())throw Error("Invalid rehearsal directory.");
+ // The exact UUID directory contains this saved rehearsal's replay and clips.
+ await fs.rm(target,{recursive:true});
+}
 async function history(root){
  let dirs;
  try{dirs=await fs.readdir(root,{withFileTypes:true});}catch(e){if(e.code==="ENOENT")return [];throw e;}
@@ -116,4 +124,4 @@ async function run({root,resume,job,title,model,request,audio,modelPath,progress
    throw error;
  }
 }
-module.exports={run,read,history,folderFor,synthesize};
+module.exports={run,read,history,folderFor,synthesize,remove};

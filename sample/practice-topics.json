@@ -1,0 +1,354 @@
+{
+  "edge": {
+    "titleZh": "端側 AI 推論效能工程師",
+    "titleEn": "Edge AI Inference Performance Engineer",
+    "jobZh": "維護台灣工業相機的端側推論。負責可重現的效能測試、模型正確性、裝置監控與安全回滾。",
+    "jobEn": "Own reproducible inference benchmarks, accuracy checks, device monitoring and safe rollbacks for an industrial camera team in Taiwan.",
+    "rounds": [
+      {
+        "q": "工業相機在現場偶爾漏拍，你會先量什麼？",
+        "qZh": "工業相機在現場偶爾漏拍，你會先量什麼？",
+        "qEn": "What would you measure first if an industrial camera occasionally missed frames?",
+        "a": "I would timestamp capture, inference and output separately. A missed frame at capture would send me down a different path from a late inference.",
+        "aZh": "我會分別記錄擷取、推論和輸出的時間。漏拍發生在擷取階段，排查方向會和推論太晚不同。",
+        "directionZh": "先劃清三段邊界。",
+        "directionEn": "Start with the three stage boundaries.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You separated the three stages. How would you compare two builds fairly?",
+        "qZh": "你把三個階段分開了。比較兩個版本時，怎麼確保公平？",
+        "qEn": "You separated the three stages. How would you compare two builds fairly?",
+        "a": "I would replay the same clips in the same order on one board, fix the power profile and record the warm-up separately.",
+        "aZh": "我會在同一塊板子按同樣順序重播相同片段，固定電源設定，並把暖機另外記錄。",
+        "directionZh": "鎖定輸入、板子和暖機條件。",
+        "directionEn": "Fix the inputs, board and warm-up policy.",
+        "qLang": "en"
+      },
+      {
+        "q": "沿用那組重播，推論延遲中位數從二十八毫秒到二十四毫秒。這能證明新核心比較快嗎？",
+        "qZh": "沿用那組重播，推論延遲中位數從二十八毫秒到二十四毫秒。這能證明新核心比較快嗎？",
+        "qEn": "On that replay, median inference latency went from twenty-eight to twenty-four milliseconds. Does that prove the new kernel was faster?",
+        "a": "The second build had a lower median on that replay. I would not attribute the difference to the kernel until I tested a build that changed only the kernel.",
+        "aZh": "第二個版本在那次重播的中位數較低。我會先測只更換核心的版本，再判斷差異是否來自核心。",
+        "directionZh": "說出觀察，再指出缺少的對照。",
+        "directionEn": "State the observation and the missing control.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You plan to change only the kernel. What if it misses defects in dark scenes?",
+        "qZh": "你打算只換核心。假如它在暗部場景漏掉瑕疵呢？",
+        "qEn": "You plan to change only the kernel. What if it misses defects in dark scenes?",
+        "a": "I would compare both outputs with labeled dark frames and count missed defects separately from false alarms. I would hold the rollout while the misses were unexplained.",
+        "aZh": "我會把兩個版本的輸出對照有標註的暗部影格，分開計算漏檢和誤報。漏檢原因還沒釐清前，我會暫停推送。",
+        "directionZh": "以標註驗證漏檢與誤報。",
+        "directionEn": "Check misses and false alarms against labels.",
+        "qLang": "en"
+      },
+      {
+        "q": "你說會先暫停推送。排除暗部漏檢後，還擔心現場哪個條件？",
+        "qZh": "你說會先暫停推送。排除暗部漏檢後，還擔心現場哪個條件？",
+        "qEn": "You would hold the rollout. Once those dark-scene misses are resolved, which field condition still worries you?",
+        "a": "Heat is my next concern. I would run the camera inside its enclosure and log temperature, clock speed and the slowest frames over time.",
+        "aZh": "接著我會留意熱。我要讓相機在機殼內運作，持續記錄溫度、時脈及最慢的影格。",
+        "directionZh": "用機殼內長時間測試熱效應。",
+        "directionEn": "Test sustained load inside the enclosure.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You mentioned the slowest frames. Would you ship if the median stayed steady but the tail got worse?",
+        "qZh": "你想記錄最慢的影格。如果中位數穩定，但長尾變差，你會放行嗎？",
+        "qEn": "You mentioned the slowest frames. Would you ship if the median stayed steady but the tail got worse?",
+        "a": "I would check how often frames missed the line's deadline. If that rate exceeded the agreed limit, I would keep the previous build on the line.",
+        "aZh": "我會檢查影格超過產線期限的頻率。如果超過事先約定的限制，產線就繼續用舊版。",
+        "directionZh": "將尾端延遲連回產線期限。",
+        "directionEn": "Tie tail latency to the line deadline.",
+        "qLang": "en"
+      },
+      {
+        "q": "如果先在一台相機試行，你如何保證它能回到你說的舊版？",
+        "qZh": "如果先在一台相機試行，你如何保證它能回到你說的舊版？",
+        "qEn": "If you pilot on one camera, how would you make sure it can return to that previous build?",
+        "a": "I would keep the previous model and runtime together in a signed release. Before the pilot I would rehearse switching back and verify a known clip on the device.",
+        "aZh": "我會把上一版模型和執行環境一起保存在簽署過的版本裡。試行前先演練切回，並在裝置上驗證一段已知片段。",
+        "directionZh": "回滾模型與執行環境，並驗證輸出。",
+        "directionEn": "Roll back the model and runtime together, then verify output.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You mentioned a known clip. What would the next engineer need to repeat that check?",
+        "qZh": "剛才提到已知片段。交班時現場同事要取得哪些資訊，才能重做檢查？",
+        "qEn": "You mentioned a known clip. What would the next engineer need to repeat that check?",
+        "a": "I would hand over the clip identifier, release hashes, power profile and expected output. I would include the actual comparison and note which causes were still untested.",
+        "aZh": "我會交接片段識別碼、版本雜湊、電源設定和預期輸出，也附上實際比較並註明還沒驗證的成因。",
+        "directionZh": "交接可重做的證據及未驗證項目。",
+        "directionEn": "Hand over reproducible evidence and open questions.",
+        "qLang": "en"
+      }
+    ]
+  },
+  "embedded": {
+    "titleZh": "嵌入式韌體工程師",
+    "titleEn": "Embedded Firmware Engineer",
+    "jobZh": "開發電池供電的冷鏈記錄器。負責感測器採樣、斷電後資料復原、低功耗與現場更新。",
+    "jobEn": "Build a battery-powered cold-chain logger with reliable sampling, power-loss recovery, low-power operation and field updates.",
+    "rounds": [
+      {
+        "q": "A cold-chain logger has gaps in its temperature history during transit. Where would you start?",
+        "qZh": "一台冷鏈記錄器在運輸途中出現測溫空窗。你怎麼開始排查？",
+        "qEn": "A cold-chain logger has gaps in its temperature history during transit. Where would you start?",
+        "a": "I would compare the wake-up counter with the count of committed samples. That tells me whether a gap appeared before sampling or during storage.",
+        "aZh": "我會比較喚醒次數與已提交的樣本數，先辨別空窗是在採樣前或寫入時出現。",
+        "directionZh": "先區分漏採與漏寫。",
+        "directionEn": "Separate missed samples from missed writes.",
+        "qLang": "en"
+      },
+      {
+        "q": "你提到寫入。假如更新快閃記憶體時突然斷電呢？",
+        "qZh": "你提到寫入。假如更新快閃記憶體時突然斷電呢？",
+        "qEn": "You mentioned storage. What if power fails during a flash write?",
+        "a": "I would append each sample with a checksum and write its commit marker last. After reboot I would ignore any record without a valid marker and checksum.",
+        "aZh": "我會用附有校驗碼的追加寫入，最後才寫提交標記。重啟時略過沒有有效標記或校驗失敗的紀錄。",
+        "directionZh": "說明寫入順序及復原規則。",
+        "directionEn": "Describe write order and recovery.",
+        "qLang": "zh"
+      },
+      {
+        "q": "How would you test recovery with that commit marker in place?",
+        "qZh": "採用最後提交標記後，你如何驗證斷電復原？",
+        "qEn": "How would you test recovery with that commit marker in place?",
+        "a": "I would cut power at different points in the write cycle on a test unit. After each restart I would compare recovered records with an independent log of completed samples.",
+        "aZh": "我會在測試機寫入週期的不同位置切斷電源。每次重啟後，把復原的紀錄對照另一份已完成樣本清單。",
+        "directionZh": "使用獨立對照檔驗證。",
+        "directionEn": "Compare recovery with an independent record.",
+        "qLang": "en"
+      },
+      {
+        "q": "你剛才說要有獨立清單。兩台裝置的時鐘不同步，怎麼對得上？",
+        "qZh": "你剛才說要有獨立清單。兩台裝置的時鐘不同步，怎麼對得上？",
+        "qEn": "You proposed an independent log. How would you match samples if the clocks were out of sync?",
+        "a": "I would use a device identifier and a persistent sequence number. I would keep wall-clock time as a separate field for display.",
+        "aZh": "我會用裝置識別碼和可持續保存的序號比對，另外保留實際時間供顯示。",
+        "directionZh": "分開識別鍵與顯示時間。",
+        "directionEn": "Separate record identity from display time.",
+        "qLang": "zh"
+      },
+      {
+        "q": "Persisting a sequence number for every sample costs flash endurance. What would you change?",
+        "qZh": "每筆都保存序號會消耗寫入壽命，你會怎麼調整？",
+        "qEn": "Persisting a sequence number for every sample costs flash endurance. What would you change?",
+        "a": "I would reserve a block of sequence numbers in advance. A restart could leave unused numbers, so the reader must allow gaps without treating them as duplicates.",
+        "aZh": "我會預先保留一段序號。重啟時可能留下未用的序號，因此讀取端要接受跳號，並和重複紀錄分開判斷。",
+        "directionZh": "指出壽命與跳號的取捨。",
+        "directionEn": "Explain the endurance and numbering trade-off.",
+        "qLang": "en"
+      },
+      {
+        "q": "允許跳號以後，現場怎麼知道漏的是溫度，還是沒用到的序號？",
+        "qZh": "允許跳號以後，現場怎麼知道漏的是溫度，還是沒用到的序號？",
+        "qEn": "If gaps are allowed, how would a technician distinguish missed temperatures from unused numbers?",
+        "a": "I would record a boot event with the reserved range and the last committed sample. That makes a restart visible next to the sampling schedule.",
+        "aZh": "我會記錄開機事件、保留的序號範圍及最後提交的樣本，讓技術人員能對照採樣排程看出是否重啟。",
+        "directionZh": "讓開機事件與採樣時間表可對照。",
+        "directionEn": "Correlate boot events with the sampling schedule.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You added boot logging. How would you check the impact on battery life?",
+        "qZh": "你增加了開機記錄。怎麼檢查這個版本對電池壽命的影響？",
+        "qEn": "You added boot logging. How would you check the impact on battery life?",
+        "a": "I would measure current across sleep, wake-up and flash writes with the same sampling schedule. I would report the measured duty cycle before projecting battery life.",
+        "aZh": "我會用相同採樣排程，分段量測休眠、喚醒和快閃寫入的電流，先報告量得的占空比，再估算電池壽命。",
+        "directionZh": "區分量測與壽命估算。",
+        "directionEn": "Separate current measurements from battery-life estimates.",
+        "qLang": "en"
+      },
+      {
+        "q": "如果新韌體通過電流測試，部署途中更新失敗怎麼辦？",
+        "qZh": "如果新韌體通過電流測試，部署途中更新失敗怎麼辦？",
+        "qEn": "If the new firmware passes those current tests, what happens if a field update fails?",
+        "a": "I would write the image to an inactive slot, verify it, then switch on reboot. The new image must confirm a successful sample or the bootloader returns to the previous slot.",
+        "aZh": "我會先把映像寫入非使用中的槽位，驗證後才在重啟時切換。新映像必須確認完成採樣，否則由啟動程式回到原槽位。",
+        "directionZh": "除了開機，還要驗證真的能採樣。",
+        "directionEn": "Use a real sample as the boot health check.",
+        "qLang": "zh"
+      }
+    ]
+  },
+  "data": {
+    "titleZh": "資料工程師",
+    "titleEn": "Data Engineer",
+    "jobZh": "維護物流平台的包裹追蹤資料。負責事件攝取、重播去重、歷史回補、資料品質及客服查詢表。",
+    "jobEn": "Own shipment-event ingestion, replay and deduplication, historical backfills, data quality and the tracking view used by support.",
+    "rounds": [
+      {
+        "q": "客服看到同一個包裹一下顯示送達，一下又回到配送中，你先查什麼？",
+        "qZh": "客服看到同一個包裹一下顯示送達，一下又回到配送中，你先查什麼？",
+        "qEn": "Support sees a parcel move from delivered back to in transit. What would you inspect first?",
+        "a": "I would compare event time with ingestion time for that parcel. A late scan and a duplicated message need different fixes.",
+        "aZh": "我會先比較這個包裹的事件時間和攝取時間。延遲送達的掃描與重複訊息要用不同方式處理。",
+        "directionZh": "先找出事件順序與到達順序。",
+        "directionEn": "Distinguish event order from arrival order.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You mentioned duplicates. How would you keep two valid scans of the same parcel at different depots?",
+        "qZh": "你提到重複訊息。兩個倉庫掃到同一包裹，怎麼保留兩筆有效事件？",
+        "qEn": "You mentioned duplicates. How would you keep two valid scans of the same parcel at different depots?",
+        "a": "I would remove repeated events using the source system and its event identifier. The parcel number groups the journey, but it cannot identify an individual scan.",
+        "aZh": "我會根據來源系統和事件識別碼去重。包裹編號可以串起旅程，但無法唯一辨識單次掃描。",
+        "directionZh": "說清楚事件鍵和包裹鍵的用途。",
+        "directionEn": "Distinguish the event key from the parcel key.",
+        "qLang": "en"
+      },
+      {
+        "q": "如果合作商重送時連事件識別碼都換了，你剛才的鍵還管用嗎？",
+        "qZh": "如果合作商重送時連事件識別碼都換了，你剛才的鍵還管用嗎？",
+        "qEn": "What if the partner assigns a new event identifier when it retries? Would your key still work?",
+        "a": "It would miss that duplicate. I would retain both raw events and flag matching depot, event type and scan time for review until we agreed on a stable retry key.",
+        "aZh": "這種重複會漏掉。我會保留兩筆原始事件，先把倉別、事件類型及掃描時間皆相符的標記給人核對，再和對方定義穩定的重送鍵。",
+        "directionZh": "承認鍵的限制，保留原始事實。",
+        "directionEn": "Acknowledge the limitation and preserve raw facts.",
+        "qLang": "zh"
+      },
+      {
+        "q": "You kept the raw events. How would you rebuild the support view without disrupting the live service?",
+        "qZh": "你保留了原始事件。要重建客服查詢表時，怎麼避免重播干擾正式服務？",
+        "qEn": "You kept the raw events. How would you rebuild the support view without disrupting the live service?",
+        "a": "I would replay into a separate table at a fixed source offset. I would compare parcel histories and switch readers only after the new table caught up.",
+        "aZh": "我會從固定來源位移重播到獨立資料表，比對包裹歷程，等新表追上進度後才切換讀取。",
+        "directionZh": "隔離回補，追平後切換。",
+        "directionEn": "Isolate the rebuild and catch up before cutover.",
+        "qLang": "en"
+      },
+      {
+        "q": "你說要比對包裹歷程。總筆數相同就能切嗎？",
+        "qZh": "你說要比對包裹歷程。總筆數相同就能切嗎？",
+        "qEn": "You said you would compare parcel histories. Is a matching row count enough to switch?",
+        "a": "I would also compare the last valid status per parcel and inspect late scans around the cutoff. Equal counts can still hide a status assigned to the wrong parcel.",
+        "aZh": "我還會比對每個包裹最後一個有效狀態，檢查截止點附近遲到的掃描。筆數一致也可能把狀態配錯包裹。",
+        "directionZh": "驗證業務語意與邊界案例。",
+        "directionEn": "Check business meaning and boundary cases.",
+        "qLang": "zh"
+      },
+      {
+        "q": "How would you handle a late scan that arrives after that cutover?",
+        "qZh": "如果你提到的遲到掃描在切換後才出現，怎麼修正狀態？",
+        "qEn": "How would you handle a late scan that arrives after that cutover?",
+        "a": "I would recompute the affected parcel in event-time order. A delivery followed by an authorized return is valid, so I would use the carrier's transition rules.",
+        "aZh": "我會依事件時間重新計算受影響的包裹。送達後經授權退回是合理流程，所以會依承運商的狀態轉移規則處理。",
+        "directionZh": "只修受影響包裹，保留合法退回。",
+        "directionEn": "Repair the affected parcel and allow valid returns.",
+        "qLang": "en"
+      },
+      {
+        "q": "既然退回是合法轉移，值班同事應看什麼警示才不會被誤報淹沒？",
+        "qZh": "既然退回是合法轉移，值班同事應看什麼警示才不會被誤報淹沒？",
+        "qEn": "Since a return can be valid, what alert would you give the on-call engineer?",
+        "a": "I would monitor invalid transitions by carrier alongside event lag. An alert would include sample parcel identifiers and the last healthy ingestion offset.",
+        "aZh": "我會依承運商監控非法轉移及事件延遲。警示要附樣本包裹識別碼和最後正常的攝取位移。",
+        "directionZh": "讓警示能直接定位資料。",
+        "directionEn": "Make the alert point to actionable evidence.",
+        "qLang": "zh"
+      },
+      {
+        "q": "Support wants those samples too. Would you give them the entire raw payload?",
+        "qZh": "客服也想看你說的樣本。你會把整份原始載荷開放給他們嗎？",
+        "qEn": "Support wants those samples too. Would you give them the entire raw payload?",
+        "a": "I would expose the tracking status, depot and relevant timestamps in a support view. Address details and raw payload access would stay restricted to people handling that case.",
+        "aZh": "我會在客服檢視提供追蹤狀態、倉別與相關時戳。地址細節與原始載荷僅開放給負責該案的人員。",
+        "directionZh": "依處理案件的需要提供欄位。",
+        "directionEn": "Limit fields and access to the case needs.",
+        "qLang": "en"
+      }
+    ]
+  },
+  "product": {
+    "titleZh": "產品經理",
+    "titleEn": "Product Manager",
+    "jobZh": "負責門診預約改期產品。從訪談釐清病人和櫃台流程、設計受限容量的試辦，並和營運共同衡量效果。",
+    "jobEn": "Lead a clinic rescheduling product from patient and front-desk research through a capacity-limited pilot and joint evaluation with operations.",
+    "rounds": [
+      {
+        "q": "A clinic wants fewer rescheduling calls. Where would you look in the first week?",
+        "qZh": "診所想降低改期電話量。第一週你會去哪裡了解問題？",
+        "qEn": "A clinic wants fewer rescheduling calls. Where would you look in the first week?",
+        "a": "I would observe the front desk and interview patients who recently changed appointments. I want to learn which decisions require staff and which are routine.",
+        "aZh": "我會觀察櫃台並訪談最近改過預約的病人，釐清哪些決定需要人員介入、哪些屬於例行流程。",
+        "directionZh": "從實際決策找出產品邊界。",
+        "directionEn": "Find the product boundary in real decisions.",
+        "qLang": "en"
+      },
+      {
+        "q": "你說要分出例行流程。怎麼決定第一版讓誰自行改期？",
+        "qZh": "你說要分出例行流程。怎麼決定第一版讓誰自行改期？",
+        "qEn": "You want to identify routine changes. Who would get self-service in the first release?",
+        "a": "I would start with existing patients moving a routine follow-up within the same clinic. Changes involving a procedure or new symptoms would go to staff.",
+        "aZh": "我會先讓既有病人在同一診所更改例行回診。涉及處置或新症狀的變更則交由人員處理。",
+        "directionZh": "明列試辦對象和需要介入的情形。",
+        "directionEn": "Define the eligible group and escalation rules.",
+        "qLang": "zh"
+      },
+      {
+        "q": "What if two eligible patients choose the last available slot at the same time?",
+        "qZh": "如果兩位符合資格的病人同時選了最後一個時段呢？",
+        "qEn": "What if two eligible patients choose the last available slot at the same time?",
+        "a": "I would require a reservation to succeed before releasing the original appointment. The other patient should keep their original booking and see fresh alternatives.",
+        "aZh": "我會要求先成功保留新時段才釋出原預約。另一位病人仍保有原預約，並能看到更新的替代時段。",
+        "directionZh": "保障原預約並處理搶位。",
+        "directionEn": "Protect the original booking during contention.",
+        "qLang": "en"
+      },
+      {
+        "q": "你提到保留時段。如果病人中途離開，櫃台會不會一直看不到那個位置？",
+        "qZh": "你提到保留時段。如果病人中途離開，櫃台會不會一直看不到那個位置？",
+        "qEn": "You mentioned a reservation. If a patient leaves halfway through, does the front desk lose that slot indefinitely?",
+        "a": "I would give the hold an expiry visible to the patient and staff. When it expires, the slot returns to inventory and the original appointment stays in place.",
+        "aZh": "我會讓暫時保留有雙方可見的期限。逾時後該時段回到可預約清單，而病人的原預約維持不變。",
+        "directionZh": "交代逾時之後兩個時段的狀態。",
+        "directionEn": "Explain what happens to both slots at expiry.",
+        "qLang": "zh"
+      },
+      {
+        "q": "How would you know whether patients can still finish after that expiry message?",
+        "qZh": "你如何知道病人看到逾時提示後仍能順利完成改期？",
+        "qEn": "How would you know whether patients can still finish after that expiry message?",
+        "a": "I would track retries and completed changes after an expired hold. I would also watch sessions with patient consent to see whether the next available action is clear.",
+        "aZh": "我會追蹤逾時後的重試和完成改期，也會在取得病人同意後觀察操作，確認下一步是否清楚。",
+        "directionZh": "搭配行為數據與觀察。",
+        "directionEn": "Pair behavioral data with observation.",
+        "qLang": "en"
+      },
+      {
+        "q": "如果完成率提高，你如何判斷真的減少了前面說的電話？",
+        "qZh": "如果完成率提高，你如何判斷真的減少了前面說的電話？",
+        "qEn": "If completion improves, how would you tell whether those calls actually fell?",
+        "a": "I would compare rescheduling calls per eligible appointment during a staged rollout. I would check clinic hours and appointment mix before crediting the change.",
+        "aZh": "我會在分階段試辦中，比較每筆符合資格的預約產生多少改期電話。要先檢查營業時間與預約組成，才判斷差異能否歸因於產品。",
+        "directionZh": "用有意義的分母，列出混雜因素。",
+        "directionEn": "Choose a meaningful denominator and check confounders.",
+        "qLang": "zh"
+      },
+      {
+        "q": "Calls fall, but more patients miss their original appointments. What would you do with the pilot?",
+        "qZh": "如果電話少了，卻有較多病人錯過原預約，你會怎麼處理試辦？",
+        "qEn": "Calls fall, but more patients miss their original appointments. What would you do with the pilot?",
+        "a": "I would pause expansion and check the confirmation messages against the booking history. I would keep a staffed rescheduling option while we investigate the missed visits.",
+        "aZh": "我會暫停擴大試辦，把確認訊息與預約歷史對照。調查漏診期間仍提供人工改期。",
+        "directionZh": "用防護指標決定何時暫停。",
+        "directionEn": "Use the guardrail metric to decide when to pause.",
+        "qLang": "en"
+      },
+      {
+        "q": "你說會保留人工改期。下一次什麼證據能讓你恢復擴大試辦？",
+        "qZh": "你說會保留人工改期。下一次什麼證據能讓你恢復擴大試辦？",
+        "qEn": "You would keep the staffed option. What evidence would justify expanding the pilot again?",
+        "a": "I would repeat the affected scenarios, confirm that patients understand their final appointment and review missed visits with clinic staff before widening access.",
+        "aZh": "我會重跑受影響情境，確認病人理解最後的預約安排，和診所人員一起檢視漏診情形後再擴大開放。",
+        "directionZh": "提出明確的重新放行條件。",
+        "directionEn": "Set clear conditions for restarting expansion.",
+        "qLang": "zh"
+      }
+    ]
+  }
+}

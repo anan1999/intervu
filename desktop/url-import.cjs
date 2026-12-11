@@ -9,9 +9,19 @@ function parseUrl(value){
  u.hash="";return u;
 }
 const fallback="網站要求登入、阻擋擷取或沒有可讀內容。請改貼頁面文字，或下載 PDF 後匯入。 / This page is unavailable; paste its text or import a PDF.";
+function publicJobUrl(url){
+ // Links copied from a user's job-search page may only identify the selected
+ // posting through currentJobId. Request the corresponding public posting.
+ const job=url.searchParams.get("currentJobId");
+ if(/^(?:(?:www|[a-z]{2})\.)?linkedin\.com$/i.test(url.hostname)&&
+    /^\/jobs\/(?:search|collections)(?:\/|$)/.test(url.pathname)&&/^\d{1,18}$/.test(job||"")){
+   return new URL("https://www.linkedin.com/jobs/view/"+job+"/");
+ }
+ return url;
+}
 async function download(value,{lookup=dns.lookup,transport=https.request}={}){
  const deadline=Date.now()+20000;
- let url=parseUrl(value);
+ let url=publicJobUrl(parseUrl(value));
  for(let redirect=0;redirect<=4;redirect++){
   let timer;
   const addresses=await Promise.race([lookup(url.hostname,{all:true,family:4}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("網址解析逾時 / URL lookup timed out.")),Math.max(1,deadline-Date.now()));})]).finally(()=>clearTimeout(timer));

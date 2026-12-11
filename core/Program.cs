@@ -15,19 +15,22 @@ void Emit(object message){lock(gate) Console.WriteLine(JsonSerializer.Serialize(
 LanguageModel? llm=null;
 string live="";
 bool realtimeHints=false;
+bool desktopQuestions=false,transcriptOnly=false;
 var jobs=new List<Task>();
 var translationGate=new SemaphoreSlim(2);
 var translationSync=new object();
 var liveTranslations=new Dictionary<string,CancellationTokenSource>();
 var answerSlots=new SemaphoreSlim(2);
+var sessionCancellation=new CancellationTokenSource();
+var dispatched=new HashSet<(long Id,int Revision,int Attempt)>();
 string Str(JsonElement e,string name,string fallback="")=>e.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()!:fallback;
 bool Question(string text)=>QuestionDetector.IsQuestion(text)||text.TrimEnd().EndsWith('？')||text.TrimEnd().EndsWith('?')
     ||InterviewIntent.ChineseQuestion(text)||Regex.IsMatch(text.Trim(),@"^(為什麼|为什么|怎麼|如何|為何|請說明|請分享|可以談|why\b|how so\b|what else\b|give an example\b)",RegexOptions.IgnoreCase);
 void Warn(string id,long turn,string task,Exception e)=>Emit(new{evt="warning",meeting=id,turn,task,message=e.Message});
-async Task Translate(LanguageModel model,string id,long turn,string role,string lang,string text,string alternative)
+async Task<bool> Translate(LanguageModel model,string id,long turn,string role,string lang,string text,string alternative,bool latestOnly)
 {
     using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
-    lock(translationSync){if(liveTranslations.TryGetValue(role,out var previous))previous.Cancel();liveTranslations[role]=cancel;}
+    if(latestOnly)lock(translationSync){if(liveTranslations.TryGetValue(role,out var previous))previous.Cancel();liveTranslations[role]=cancel;}
     var entered=false;
     try{
         await translationGate.WaitAsync(cancel.Token);entered=true;
@@ -35,34 +38,51 @@ async Task Translate(LanguageModel model,string id,long turn,string role,string 
         var input=string.IsNullOrWhiteSpace(alternative)||alternative.Equals(text,StringComparison.OrdinalIgnoreCase)?text:JsonSerializer.Serialize(new{transcript=text,secondHearing=alternative});
         var t=await model.Ask("Translate the user's utterance into "+target+". Return only the translation. Preserve names, numbers and questions. Never answer the question. If given two ASR hypotheses for the same utterance, resolve likely homophones using both. Preserve negation, quantities, units and direction of change; if genuinely ambiguous, flag the unclear word.",input,384,cancel.Token);
         cancel.Token.ThrowIfCancellationRequested();
-        store.Translate(turn,t);Emit(new{evt="translation",meeting=id,turn,text=t});
-    }catch(OperationCanceledException){Emit(new{evt="translationUnavailable",meeting=id,turn,message="翻譯逾時或已讓位給最新發言，原文已保留。 / Translation timed out or yielded to newer speech; original retained."});}
-    catch(Exception e){Emit(new{evt="translationUnavailable",meeting=id,turn,message="翻譯失敗，原文已保留。 / Translation unavailable; original retained."});Warn(id,turn,"translation",e);}
-    finally{if(entered)translationGate.Release();lock(translationSync){if(liveTranslations.GetValueOrDefault(role)==cancel)liveTranslations.Remove(role);}}
+        if(string.IsNullOrWhiteSpace(t))throw new InvalidOperationException("Empty translation.");
+        store.Translate(turn,t);Emit(new{evt="translation",meeting=id,turn,text=t});return true;
+    }catch(OperationCanceledException){store.TranslationStatus(turn,"cancelled");Emit(new{evt="translationUnavailable",meeting=id,turn,status="cancelled",message="翻譯逾時或已讓位給最新發言，原文已保留。 / Translation timed out or yielded to newer speech; original retained."});return false;}
+    catch(Exception e){store.TranslationStatus(turn,"failed");Emit(new{evt="translationUnavailable",meeting=id,turn,status="failed",message="翻譯失敗，原文已保留。 / Translation unavailable; original retained."});Warn(id,turn,"translation",e);return false;}
+    finally{if(entered)translationGate.Release();if(latestOnly)lock(translationSync){if(liveTranslations.GetValueOrDefault(role)==cancel)liveTranslations.Remove(role);}}
 }
-async Task Suggest(LanguageModel model,string id,long turn,string question,string alternative,CancellationToken ct)
+void QuestionEvent(string meeting,InterviewQuestion q,string status)=>Emit(new{evt="questionStatus",meeting,q.QuestionId,q.Revision,q.Attempt,q.Turn,status});
+async Task Suggest(LanguageModel model,string id,long turn,string question,string alternative,CancellationToken ct,InterviewQuestion? tracked=null)
 {
-    await answerSlots.WaitAsync(ct);
+    bool entered=false;
     try{
-        var meeting=store.Get(id);var recent=store.Turns(id).Where(t=>t.Id<=turn).TakeLast(10).ToList();
+        await answerSlots.WaitAsync(ct);entered=true;
+        var meeting=store.Get(id);var turns=store.Turns(id);
+        var cutoff=tracked?.End??turns.Single(t=>t.Id==turn).EndMs;
+        var recent=turns.Where(t=>t.EndMs<=cutoff).TakeLast(10).ToList();
         var context=string.Join("\n",recent.Select(t=>$"{t.Role}: {t.Text}"));
         var lookup=question+"\n"+string.Join(' ',recent.TakeLast(4).Select(t=>t.Text));
         var resume=DocumentContextSelector.Select([new SessionDocument("resume",meeting.Resume)],lookup,3200);
         var jd=DocumentContextSelector.Select([new SessionDocument("job",meeting.Job)],lookup,1600);
-        Emit(new{evt="answerStart",meeting=id,turn,evidence=string.Join("\n",resume.Select(x=>x.Text))});
+        Emit(new{evt="answerStart",meeting=id,turn,questionId=tracked?.QuestionId,revision=tracked?.Revision,attempt=tracked?.Attempt,evidence=string.Join("\n",resume.Select(x=>x.Text))});
         var reply=await GroundedReply.Create(model,meeting.Resume,resume.Select(x=>x.Text).ToArray(),string.Join("\n",jd.Select(x=>x.Text)),context+(alternative.Length>0?"\nSecond ASR hypothesis for the current question: "+alternative:""),question,ct);
-        ct.ThrowIfCancellationRequested();store.Answer(turn,reply.Text,reply.Sources);Emit(new{evt="answer",meeting=id,turn,text=reply.Text,sources=reply.Sources});
-    }catch(OperationCanceledException) when(ct.IsCancellationRequested){Emit(new{evt="answerCancelled",meeting=id,turn});}catch(Exception e){Warn(id,turn,"answer",e);}finally{answerSlots.Release();}
+        ct.ThrowIfCancellationRequested();
+        if(store.Answer(id,turn,reply.Text,reply.Sources,tracked)){
+            Emit(new{evt="answer",meeting=id,turn,questionId=tracked?.QuestionId,revision=tracked?.Revision,attempt=tracked?.Attempt,text=reply.Text,sources=reply.Sources});
+            if(tracked!=null)QuestionEvent(id,tracked,"completed");
+        }
+    }catch(OperationCanceledException) when(ct.IsCancellationRequested){
+        if(tracked!=null && store.QuestionState(id,tracked with{Status="interrupted"}))QuestionEvent(id,tracked,"interrupted");
+        Emit(new{evt="answerCancelled",meeting=id,turn});
+    }catch(Exception e){
+        if(tracked!=null && store.QuestionState(id,tracked with{Status="failed"}))QuestionEvent(id,tracked,"failed");
+        Warn(id,turn,"answer",e);
+    }finally{if(entered)answerSlots.Release();}
 }
 async Task<string> Summarize(string id)
 {
-    var model=llm??throw new Exception("請設定文字模型");var rows=store.Turns(id);
-    if(rows.Count==0)throw new Exception("本場沒有逐字稿可摘要");
+    bool local=store.Get(id).Mode=="transcript";
+    var model=local?null:llm??throw new Exception("請設定文字模型");var rows=store.Turns(id);
+    var gaps=store.Gaps(id);
+    if(!local && rows.Count==0 && gaps.Count==0)throw new Exception("本場沒有逐字稿可摘要");
     var sections=new List<string>();var usedFallback=false;
     foreach(var batch in rows.Chunk(14))
     {
         var evidence=batch.Select(t=>new{t.Id,t.Role,t.Text});
-        var selection=await model.Ask("Select the most important statements in this interview. Return only a JSON array of at most four INTEGER ids already in the input. Select substantive questions and actual candidate statements. No prose or invented answers.","Transcript: "+JsonSerializer.Serialize(evidence),120,CancellationToken.None);
+        var selection=model==null?"[]":await model.Ask("Select the most important statements in this interview. Return only a JSON array of at most four INTEGER ids already in the input. Select substantive questions and actual candidate statements. No prose or invented answers.","Transcript: "+JsonSerializer.Serialize(evidence),120,CancellationToken.None);
         var ids=new HashSet<long>();
         try
         {
@@ -79,10 +99,11 @@ async Task<string> Summarize(string id)
         {
             var stamp=TimeSpan.FromMilliseconds(t.Ms).ToString(@"hh\:mm\:ss");
             var excerpt=t.Lang=="zh"||string.IsNullOrWhiteSpace(t.Translation)?t.Text:t.Translation;
-            sections.Add($"• [{stamp}] {(t.Role=="candidate"?"我的實答":"面試官關注")}　{excerpt}");
+            sections.Add($"• [{stamp}] {(t.Role=="candidate"?"我的實答":t.Role=="interviewer"?"面試官關注":"說話者待確認")}　{excerpt}");
         }
     }
-    var summary=(usedFallback?"面談摘要（含依逐字稿選取的重點）":"面談摘要（AI 選取的重點）")+"\n"+string.Join("\n",sections);
+    var summary=rows.Count==0?"本場沒有可辨識的發言 / No transcribed speech.":(usedFallback?"面談摘要（含依逐字稿選取的重點）":"面談摘要（AI 選取的重點）")+"\n"+string.Join("\n",sections);
+    if(gaps.Count>0)summary+="\n錄音缺口 / Audio gaps: "+string.Join(", ",gaps.Select(g=>$"{TimeSpan.FromMilliseconds(g.Ms):hh\\:mm\\:ss}–{TimeSpan.FromMilliseconds(g.End):hh\\:mm\\:ss} ({g.Role})"));
     store.Summary(id,summary);return summary;
 }
 async Task<object?> Dispatch(JsonElement e)
@@ -137,6 +158,9 @@ async Task<object?> Dispatch(JsonElement e)
         }
         case "config":
             if(live!="")throw new Exception("請先結束面試");
+            llm=null;
+            if(Str(e,"provider")=="openai" && !(e.TryGetProperty("grantOnly",out var protection) && protection.ValueKind==JsonValueKind.False))
+                throw new InvalidOperationException("費用保護已阻擋按量 API / Metered API requires explicit opt-in.");
             llm=new(Str(e,"provider"),Str(e,"url"),Str(e,"model"),Str(e,"key"),Str(e,"effort","low"));return true;
         case "check":return await (llm??throw new Exception("請設定模型")).Ask("Return OK.", "Connectivity test.",16,CancellationToken.None);
         case "prepare":
@@ -147,30 +171,95 @@ async Task<object?> Dispatch(JsonElement e)
             return e.TryGetProperty("cards",out var cards)&&cards.ValueKind==JsonValueKind.True?(object)preparation:preparation.Text;
         case "start":
             if(live!="")throw new Exception("已有面試進行中");
-            if(llm==null)throw new Exception("請設定模型");
-            var resume=Str(e,"resume").Trim();var job=Str(e,"job").Trim();
-            if(resume.Length==0||job.Length==0||resume.Length>100000||job.Length>100000)throw new Exception("請填入履歷和職缺，各限十萬字元");
-            live=store.Create(Str(e,"title","面試"),resume,job);
+            transcriptOnly=e.TryGetProperty("transcriptOnly",out var captureMode)&&captureMode.ValueKind==JsonValueKind.True;
+            if(!transcriptOnly&&llm==null)throw new Exception("請設定模型");
+            var resume=transcriptOnly?"":Str(e,"resume").Trim();var job=transcriptOnly?"":Str(e,"job").Trim();
+            if(!transcriptOnly&&(resume.Length==0||job.Length==0||resume.Length>100000||job.Length>100000))throw new Exception("請填入履歷和職缺，各限十萬字元");
+            live=store.Create(Str(e,"title","面試"),resume,job,transcriptOnly?"transcript":"assisted");
+            sessionCancellation.Dispose();sessionCancellation=new();dispatched.Clear();
             realtimeHints=e.TryGetProperty("realtime",out var hints)&&hints.ValueKind==JsonValueKind.True;
+            desktopQuestions=e.TryGetProperty("desktopQuestions",out var gateMode)&&gateMode.ValueKind==JsonValueKind.True;
             return live;
         case "segment":
             if(live==""||Str(e,"meeting")!=live)throw new Exception("場次已結束");
             var role=Str(e,"role");var text=Str(e,"text").Trim();
-            if(role is not ("candidate" or "interviewer")||text.Length==0||text.Length>12000)throw new Exception("無效發言");
-            var lang=Str(e,"lang");var ms=e.GetProperty("ms").GetInt64();var tid=store.Append(live,role,ms,lang,text);
-            Emit(new{evt="segment",meeting=live,turn=tid,role,ms,lang,text});
+            if(role is not ("candidate" or "interviewer" or "unknown")||text.Length==0||text.Length>12000)throw new Exception("無效發言");
+            var lang=Str(e,"lang");var ms=e.GetProperty("ms").GetInt64();var endMs=e.TryGetProperty("endMs",out var end)?end.GetInt64():ms;
+            var tid=store.Append(live,role,ms,endMs,lang,text,transcriptOnly?"disabled":"pending");
+            Emit(new{evt="segment",meeting=live,turn=tid,role,ms,endMs,lang,text});
+            if(transcriptOnly)return tid;
             jobs.RemoveAll(t=>t.IsCompleted);
             var alternative=Str(e,"alternative");
-            if(!realtimeHints&&role=="interviewer"&&(Question(text)||Question(alternative))){
+            if(!desktopQuestions&&!realtimeHints&&role=="interviewer"&&(Question(text)||Question(alternative))){
                 jobs.Add(Suggest(llm!,live,tid,text,alternative,CancellationToken.None));
             }
-            jobs.Add(Translate(llm!,live,tid,role,lang,text,alternative));return tid;
+            jobs.Add(Translate(llm!,live,tid,role,lang,text,alternative,desktopQuestions||realtimeHints));return tid;
+        case "assignSpeaker":{
+            var assigned=Str(e,"speaker");var turnId=e.GetProperty("turn").GetInt64();
+            if(live==""||live!=Str(e,"meeting")||assigned is not ("candidate" or "interviewer"))throw new Exception("Invalid speaker assignment");
+            store.AssignSpeaker(live,turnId,assigned);
+            Emit(new{evt="speakerAssigned",meeting=live,turn=turnId,role=assigned});return true;
+        }
+        case "suggestTurn":{
+            if(live==""||live!=Str(e,"meeting")||!desktopQuestions||realtimeHints||transcriptOnly)throw new Exception("Invalid live question");
+            var q=Str(e,"question");var turnId=e.GetProperty("turn").GetInt64();
+            if(q.Length is 0 or >4000||!store.Turns(live).Any(t=>t.Id==turnId&&t.Role=="interviewer"))throw new Exception("Invalid interviewer turn");
+            InterviewQuestion? tracked=null;
+            if(e.TryGetProperty("questionId",out var questionId)){
+                var revision=e.GetProperty("revision").GetInt32();var attempt=e.TryGetProperty("attempt",out var n)?n.GetInt32():1;
+                tracked=store.Questions(live).SingleOrDefault(x=>x.QuestionId==questionId.GetInt64() && x.Revision==revision && x.Attempt==attempt);
+                if(tracked==null||tracked.Turn!=turnId||tracked.Text!=q)throw new InvalidOperationException("Question no longer current.");
+                var identity=(tracked.QuestionId,revision,attempt);
+                if(dispatched.Contains(identity))return true;
+                tracked=tracked with{Status="sent"};
+                if(!store.QuestionState(live,tracked))throw new InvalidOperationException("Question no longer current.");
+                dispatched.Add(identity);
+            }
+            jobs.Add(Suggest(llm!,live,turnId,q,"",sessionCancellation.Token,tracked));return true;
+        }
+        case "questionState":{
+            if(live==""||Str(e,"meeting")!=live)throw new InvalidOperationException("Interview no longer active.");
+            var q=new InterviewQuestion(e.GetProperty("questionId").GetInt64(),e.GetProperty("revision").GetInt32(),
+                e.TryGetProperty("attempt",out var attempt)?attempt.GetInt32():1,e.GetProperty("turn").GetInt64(),
+                e.GetProperty("sourceTurns").EnumerateArray().Select(v=>v.GetInt64()).ToArray(),Str(e,"text"),
+                e.GetProperty("ms").GetInt64(),e.GetProperty("end").GetInt64(),Str(e,"status"));
+            var applied=store.QuestionState(live,q,(revision,attempt,turn)=>QuestionEvent(live,q with{Revision=revision,Attempt=attempt,Turn=turn},"interrupted"));
+            if(applied)QuestionEvent(live,q,q.Status);
+            return applied;
+        }
+        case "cueVisible":{
+            if(live==""||Str(e,"meeting")!=live)return false;
+            return store.MarkVisible(live,e.GetProperty("questionId").GetInt64(),e.GetProperty("revision").GetInt32(),
+                e.GetProperty("attempt").GetInt32(),e.GetProperty("ms").GetInt64());
+        }
+        case "captureGap":{
+            if(live==""||Str(e,"meeting")!=live)throw new InvalidOperationException("Interview no longer active.");
+            store.AddGap(live,new(Str(e,"role"),e.GetProperty("ms").GetInt64(),e.GetProperty("end").GetInt64(),Str(e,"reason")));return true;
+        }
+        case "retryTranslation":{
+            if(live!="")throw new InvalidOperationException("Finish the interview first.");
+            var meeting=Str(e,"meeting");var row=store.Turns(meeting).Single(t=>t.Id==e.GetProperty("turn").GetInt64());
+            if(store.Get(meeting).Mode=="transcript")throw new InvalidOperationException("Transcript-only session.");
+            var model=llm??throw new InvalidOperationException("Configure the text model first.");
+            if(row.TranslationStatus=="completed")return true;
+            store.TranslationStatus(row.Id,"pending");
+            if(!await Translate(model,meeting,row.Id,row.Role,row.Lang,row.Text,"",false))throw new InvalidOperationException("翻譯未完成 / Translation unavailable.");
+            return true;
+        }
+        case "deleteMeeting":{
+            var meeting=Str(e,"meeting");
+            if(meeting==""||live==meeting)throw new InvalidOperationException("Finish the interview first.");
+            store.Delete(meeting);return true;
+        }
         case "finish":
             if(live==""||Str(e,"meeting")!=live)throw new Exception("場次已結束");
-            var sid=live;store.Finish(sid);lock(translationSync){foreach(var pendingTranslation in liveTranslations.Values)pendingTranslation.Cancel();}await Task.WhenAll(jobs);jobs.Clear();live="";return sid;
+            var sid=live;
+            if(desktopQuestions)sessionCancellation.Cancel();
+            lock(translationSync){foreach(var pendingTranslation in liveTranslations.Values.ToArray())pendingTranslation.Cancel();}
+            await Task.WhenAll(jobs);store.Finish(sid);jobs.Clear();live="";return sid;
         case "summary":return await Summarize(Str(e,"meeting"));
         case "history":return store.History();
-        case "get":var m=store.Get(Str(e,"meeting"));return new{meeting=m,turns=store.Turns(m.Id)};
+        case "get":var m=store.Get(Str(e,"meeting"));return new{meeting=m,turns=store.Turns(m.Id),questions=store.Questions(m.Id),gaps=store.Gaps(m.Id)};
         default:throw new Exception("未知操作");
     }
 }
