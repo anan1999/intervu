@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Intervu;
 
 public record Turn(long Id, string Role, long Ms, string Lang, string Text, string Translation, string Answer,List<Citation> Sources,string TranslationStatus,long EndMs);
-public record Meeting(string Id, string Title, string Resume, string Job, string Status, string Summary, string Mode);
+public record Meeting(string Id, string Title, string Resume, string Job, string Status, string Summary, string Mode,string? At);
 public record InterviewQuestion(long QuestionId,int Revision,int Attempt,long Turn,long[] SourceTurns,string Text,long Ms,long End,string Status,string Answer="",List<Citation>? Sources=null,long? FirstVisibleMs=null);
 public record CaptureGap(string Role,long Ms,long End,string Reason);
 
@@ -32,6 +32,8 @@ public sealed class Store
         using var db=Open();
         using var modeColumn=Command(db,"SELECT COUNT(*) FROM pragma_table_info('meetings') WHERE name='mode'");
         if((long)modeColumn.ExecuteScalar()! == 0)Exec("ALTER TABLE meetings ADD COLUMN mode TEXT NOT NULL DEFAULT 'assisted'");
+        using var timeColumn=Command(db,"SELECT COUNT(*) FROM pragma_table_info('meetings') WHERE name='created_at'");
+        if((long)timeColumn.ExecuteScalar()! == 0)Exec("ALTER TABLE meetings ADD COLUMN created_at TEXT");
         using var column=Command(db,"SELECT COUNT(*) FROM pragma_table_info('turns') WHERE name='translation_status'");
         if((long)column.ExecuteScalar()! == 0)
             Exec("ALTER TABLE turns ADD COLUMN translation_status TEXT NOT NULL DEFAULT 'unknown'");
@@ -61,18 +63,18 @@ public sealed class Store
     }
     public string Create(string title,string resume,string job,string mode="assisted")
     {
-        var id=Guid.NewGuid().ToString("N"); Exec("INSERT INTO meetings(id,title,resume,job,status,mode) VALUES($p0,$p1,$p2,$p3,'live',$p4)",id,title,resume,job,mode); return id;
+        var id=Guid.NewGuid().ToString("N"); Exec("INSERT INTO meetings(id,title,resume,job,status,mode,created_at) VALUES($p0,$p1,$p2,$p3,'live',$p4,$p5)",id,title,resume,job,mode,DateTime.UtcNow.ToString("o")); return id;
     }
     public Meeting Get(string id)
     {
-        using var db=Open();using var cmd=Command(db,"SELECT id,title,resume,job,status,summary,mode FROM meetings WHERE id=$p0",id);
+        using var db=Open();using var cmd=Command(db,"SELECT id,title,resume,job,status,summary,mode,created_at FROM meetings WHERE id=$p0",id);
         using var row=cmd.ExecuteReader(); if(!row.Read()) throw new InvalidOperationException("找不到場次");
-        return new(row.GetString(0),row.GetString(1),row.GetString(2),row.GetString(3),row.GetString(4),row.GetString(5),row.GetString(6));
+        return new(row.GetString(0),row.GetString(1),row.GetString(2),row.GetString(3),row.GetString(4),row.GetString(5),row.GetString(6),row.IsDBNull(7)?null:row.GetString(7));
     }
     public object History()
     {
-        using var db=Open();using var cmd=Command(db,"SELECT id,title,status FROM meetings ORDER BY rowid DESC");
-        using var r=cmd.ExecuteReader();var list=new List<object>();while(r.Read())list.Add(new{id=r.GetString(0),title=r.GetString(1),status=r.GetString(2)});return list;
+        using var db=Open();using var cmd=Command(db,"SELECT id,title,status,created_at FROM meetings ORDER BY rowid DESC");
+        using var r=cmd.ExecuteReader();var list=new List<object>();while(r.Read())list.Add(new{id=r.GetString(0),title=r.GetString(1),status=r.GetString(2),at=r.IsDBNull(3)?null:r.GetString(3)});return list;
     }
     public long Append(string meeting,string role,long ms,long endMs,string lang,string text,string translationStatus="pending")
     {

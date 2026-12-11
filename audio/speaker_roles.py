@@ -51,7 +51,21 @@ class VoiceMatcher:
         for start in edges:
             v = self.embedding(signal[start:start+length])
             mine, other = (float(np.dot(v, refs[k])) for k in ("candidate", "interviewer"))
-            if max(mine, other) < .52 or abs(mine-other) < .16:
+            # A weak absolute match can still win against a much worse second
+            # reference. Abstain in that case as well as when both match.
+            if max(mine, other) < .62 or abs(mine-other) < .20:
                 return "unknown"
             roles.add("candidate" if mine > other else "interviewer")
-        return roles.pop() if len(roles) == 1 else "unknown"
+        if len(roles) != 1:
+            return "unknown"
+        role=roles.pop()
+        # A short intervention beneath the louder speaker can disappear when
+        # averaged over two seconds. Reject a local reversal without assigning
+        # an entire utterance from any one short window.
+        if len(signal)>32000:
+            other_role="interviewer" if role=="candidate" else "candidate"
+            contrast=np.asarray(refs[role])-np.asarray(refs[other_role])
+            for offset in range(0,len(signal)-16000+1,8000):
+                if float(np.dot(self.embedding(signal[offset:offset+16000]),contrast)) < .07:
+                    return "unknown"
+        return role

@@ -5,7 +5,7 @@ const {intent,InterviewQuestions}=require("../desktop/interview-questions.cjs");
 const {RealtimeHints}=require("../desktop/realtime.cjs");
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 test("asks, indirect speech and unfinished questions across languages",()=>{
- for(const text of ["你怎麼確認 frame order 一致？","請舉例","Walk me through the baseline.","How did you measure it","Why?","兩次各是多少。"])
+ for(const text of ["你怎麼確認 frame order 一致？","請舉例","Walk me through the baseline.","How did you measure it","Why?","兩次各是多少。","等一下我改問 Who approved the release","Who owns the migration"])
    assert.equal(intent(text),"question",text);
  for(const text of ["I know how you did it.","我知道怎麼做。","嗯？","這是我們確認資料的方法。","We used the same clips."])
    assert.equal(intent(text),"other",text);

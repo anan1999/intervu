@@ -19,6 +19,7 @@ from xml.etree import ElementTree
 
 sys.stdout.reconfigure(encoding="utf-8")
 out_lock = threading.Lock()
+asr_clock = threading.local()
 
 
 def emit(kind, **data):
@@ -77,19 +78,48 @@ def repetitive_transcript(text):
     return False
 
 
-def recover_question_tail(model, pcm, text, alternative):
-    """Recover a missing second-language clause only with independent acoustic and lexical evidence."""
+def stable_mixed_clause(text, alternative, metadata, cut, last, restore_prefix):
+    """Accept a stable cross-script boundary only when the streaming tokens align to the recorded pause."""
+    if not metadata or metadata["stable_ms"]<250:
+        return None
+    tokens,times,scores=(metadata[k] for k in ("tokens","times","scores"))
+    if not tokens or len(times)!=len(tokens) or len(scores)!=len(tokens):return None
+    match=re.fullmatch(r"([\u3400-\u9fff，、。\s]+)\s+([a-z][a-z' -]+)",alternative.strip(),re.I)
+    if not match:return None
+    pivot=next((i for i,t in enumerate(tokens) if re.search("[a-z]",t,re.I)),len(tokens))
+    if not 0<pivot<len(tokens) or not cut-.25<=times[pivot]<=cut+.65:return None
+    prefix,english=match[1].strip(),match[2].strip().lower()
+    if restore_prefix:
+        words=re.findall("[a-z]+",text.lower())
+        tail=english.split()
+        if len(tail)<2 or words[-len(tail):]!=tail or min(scores[:pivot])< -1.15:return None
+        return prefix+" "+text
+    if re.sub(r"[^\u3400-\u9fff]","",prefix)!=re.sub(r"[^\u3400-\u9fff]","",text):return None
+    if not re.match(r"^(?:how|what|where|when|why|which) (?:did|do|does|can|could|would|will|is|was|are|were|should|have|many|much) ",english):return None
+    if len(english.split())<5 or re.search(r"\b(?:and|or|the|to|of|a|with|for|because|if)$",english):return None
+    if min(scores[pivot:])< -2 or sum(scores[pivot:])/len(scores[pivot:])< -1.10 or last-times[-1]>.70:return None
+    return text+" "+english.capitalize()+"?"
+
+
+def recover_question_tail(model, pcm, text, alternative, metadata=None):
+    """Check a plausible language switch against a separate decode of the actual audio."""
     import numpy as np
-    opener = text.strip().rstrip(" ,，.。?？…").lower()
-    if re.search(r"(?:想(?:了解|確認|知道|問)的是|我想問|請問|关于|關於)$", opener):
-        language = "en"
-        anchors = set(re.findall(r"[a-z]{3,}", alternative.lower())) - {"the","and","you","are","how","what","was","did","for","with","your"}
-    elif re.search(r"(?:what i (?:want|wanted) to (?:know|ask) is|my question is|let me rephrase(?: the question)?)$", opener):
-        language = "zh"
-        anchors = {pair for word in re.findall(r"[\u3400-\u9fff]{2,}",alternative) for pair in (word[i:i+2] for i in range(len(word)-1))}
+    han=r"[\u3400-\u9fff]"
+    en_ask=r"\b(?:how|what|who|when|why|where|which|can|could|would|will|do|did|does|is|are|was|were|have|tell me|describe|explain|walk me through)\b"
+    zh_ask=r"怎麼|怎么|為什麼|为什么|為何|如何|多少|什麼|什么|誰|谁|哪[種个個]|[嗎吗呢]"
+    english=set(re.findall(r"[a-z]{3,}",alternative.lower()))-{"the","and","you","are","how","what","was","did","for","with","your"}
+    chinese={word[i:i+2] for word in re.findall(han+"{2,}",alternative) for i in range(len(word)-1)}
+    primary_zh=bool(re.search(han,text))
+    english_question=bool(re.search(en_ask,text,re.I))
+    english_opener=bool(re.search(r"(?:i (?:want|wanted) to (?:know|ask) is|my question is|let me rephrase(?: the question)?)\W*$",text,re.I))
+    restore_prefix=not primary_zh and not english_opener and english_question and bool(chinese)
+    if primary_zh and not english_question and not re.search(zh_ask,text) and (english or len(text.strip())<=26):
+        language="en";anchors=english
+    elif restore_prefix or (not primary_zh and not english_question and chinese):
+        language="zh";anchors=chinese
+    elif not primary_zh and english_opener:
+        language="zh";anchors=chinese
     else:
-        return text
-    if not anchors:
         return text
     frames=np.asarray(pcm[:len(pcm)//160*160]).reshape(-1,160)
     voiced=np.flatnonzero(np.mean(frames**2,axis=1)>=.003**2)
@@ -99,30 +129,56 @@ def recover_question_tail(model, pcm, text, alternative):
     pauses=[(b-a, a,b) for a,b in zip(voiced,voiced[1:]) if b-a>=7 and
             first+(last-first)*.2 <= b <= first+(last-first)*.75 and 60<=last-b<=650]
     if not pauses:return text
-    _,a,b=max(pauses)
-    suffix=pcm[int((a+b)//2)*160:(last+8)*160]
-    parts,_=model.transcribe(suffix,language=language,beam_size=1,best_of=1,temperature=0.,
-                             condition_on_previous_text=False,without_timestamps=True,max_new_tokens=90)
-    reliable=[p.text for p in parts if p.no_speech_prob<.6 and p.avg_logprob> -1.]
-    clause="".join(reliable).strip()
-    if not clause or repetitive_transcript(clause):return text
-    if language=="en":
-        words=set(re.findall(r"[a-z]+",clause.lower()))
-        confirmed=bool(words&anchors) and re.match(r"^(?:how|what|who|when|why|where|which|can|could|do|did|would|tell me|describe)\b",clause,re.I)
-    else:
-        confirmed=any(pair in clause for pair in anchors) and re.search(r"怎麼|怎么|為什麼|为什么|如何|多少|什麼|什么|誰|谁|[嗎吗呢]",clause)
-    return text+" "+clause if confirmed else text
+    # A comma inside the first clause can outlast the actual switch. Try the
+    # last two viable boundaries and require an independently supported match.
+    for _,a,b in reversed(pauses[-2:]):
+        cut=int((a+b)//2)*160
+        fast=stable_mixed_clause(text,alternative,metadata,cut/16000,last/100,restore_prefix)
+        if fast:return fast
+        clip=pcm[:cut] if restore_prefix else pcm[cut:(last+8)*160]
+        parts,info=model.transcribe(clip,language=language if anchors and not restore_prefix else None,
+                                    beam_size=1,best_of=1,temperature=0.,condition_on_previous_text=False,
+                                    without_timestamps=True,max_new_tokens=90)
+        acoustic=not anchors or restore_prefix
+        if acoustic and (info.language!=language or info.language_probability<.72):continue
+        clause="".join(p.text for p in parts if p.no_speech_prob<.6 and p.avg_logprob>(-.75 if acoustic else -1.)).strip()
+        if not clause or repetitive_transcript(clause):continue
+        if restore_prefix:
+            if any(pair in clause for pair in anchors):
+                return clause+" "+text
+        elif language=="en":
+            words=set(re.findall(r"[a-z]+",clause.lower()))
+            if re.match(en_ask,clause,re.I) and (not anchors or words&anchors):
+                return text+" "+clause
+        elif re.search(zh_ask,clause) and (not anchors or any(pair in clause for pair in anchors)):
+            return text+" "+clause
+    return text
 
 
-def transcriber(model_path, langs, live=False):
+def transcriber(model_path, langs, live=False, compact_live=True):
     from faster_whisper import WhisperModel
     from opencc import OpenCC
     convert = OpenCC("s2twp").convert
-    threads=min(4 if live else 8, os.cpu_count() or 2)
-    model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
+    threads=min(3 if live else 8, os.cpu_count() or 2)
+    mode=threading.local()
+    class LiveWhisperModel(WhisperModel):
+        def encode(self, features):
+            # faster-whisper pads every request to 30 seconds of mel frames.
+            # CTranslate2 accepts shorter encodings. Keep all actual features
+            # plus a second of silence and an eight-second minimum context.
+            if getattr(mode,"compact",False) and features.ndim==2:
+                import numpy as np
+                cols=np.flatnonzero(np.any(features!=0,axis=0))
+                if len(cols):
+                    width=max(800,(int(cols[-1])+102)//2*2)
+                    features=features[...,:width]
+            return super().encode(features)
+
+    model_class=LiveWhisperModel if live and compact_live else WhisperModel
+    model = model_class(str(model_path), device="cpu", compute_type="int8",
                          cpu_threads=threads, num_workers=2 if live else 1, local_files_only=True)
 
-    def recognize(role, pcm, start_ms, alternative=""):
+    def recognize(role, pcm, start_ms, alternative="", caption_tokens=None):
         lang = langs[role]
         # The independent bilingual streaming decoder can supply a language
         # hint for clean, monolingual speech. Keep auto on mixed or short text.
@@ -133,17 +189,31 @@ def transcriber(model_path, langs, live=False):
             elif len(latin)>=4 and not han: lang="en"
         decode = {"beam_size": 1, "best_of": 1, "temperature": 0.0, "without_timestamps":True,
                   "max_new_tokens": min(256, max(48, round(len(pcm)/16000*18)))} if live else {"beam_size": 3}
-        parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang, **decode,
-                                       condition_on_previous_text=False, vad_filter=live,
-                                       vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 150} if live else None,
-                                       hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
-        text = "".join(p.text for p in parts).strip()
-        if live and role=="interviewer" and alternative and text:
+        is_question_track=live and role in ("interviewer","unknown")
+        modes=(True,False) if is_question_track and compact_live else (False,)
+        for compact in modes:
+            mode.compact=compact
             try:
-                text=recover_question_tail(model,pcm,convert(text),convert(alternative))
-            except Exception:
-                # A failed optional decode must not discard the primary transcript.
-                emit("warning",role=role,ms=start_ms,message="部分混語問題待確認 / Check the mixed-language question.")
+                parts, info = model.transcribe(pcm, language=None if lang == "auto" else lang, **decode,
+                                               condition_on_previous_text=False, vad_filter=live,
+                                               vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 150} if live else None,
+                                               hotwords=alternative[:180] if sum("\u3400" <= c <= "\u9fff" for c in alternative) > len(alternative)/2 else None)
+                parts=list(parts)
+            except (RuntimeError,ValueError):
+                if mode.compact:continue
+                raise
+            text="".join(p.text for p in parts).strip()
+            if mode.compact and (not text or repetitive_transcript(text) or any(getattr(p,"avg_logprob",0)<-.92 for p in parts)):
+                continue
+            if is_question_track and text:
+                try:
+                    text=recover_question_tail(model,pcm,convert(text),convert(alternative),caption_tokens)
+                except Exception:
+                    if mode.compact:continue
+                    emit("warning",role=role,ms=start_ms,message="部分混語問題待確認 / Check the mixed-language question.")
+            if mode.compact and re.search(r"[\u3400-\u9fff]",text) and not re.search("[a-z]",text,re.I) and re.search(r"[a-z]{3,}\s+[a-z]{2,}",alternative,re.I):
+                continue
+            break
         if repetitive_transcript(text):
             emit("warning", role=role, ms=start_ms, message="偵測到不可靠的重複辨識，這段未列為實答。請確認麥克風並重說。 / Repetitive recognition rejected; check the microphone and repeat.")
             emit("gap", role=role, ms=start_ms, endMs=start_ms+round(len(pcm)/16), reason="repetitive_asr")
@@ -157,7 +227,11 @@ def transcriber(model_path, langs, live=False):
                 frames=np.asarray(pcm[:len(pcm)//160*160]).reshape(-1,160)
                 voiced=np.flatnonzero(np.mean(frames**2,axis=1)>=.003**2)
                 if len(voiced):end_ms=start_ms+int(voiced[-1]+1)*10
-            emit("segment", role=role, ms=start_ms, endMs=end_ms, lang=info.language, alternative=alternative,
+            timing={}
+            started=getattr(asr_clock,"started",None)
+            if started is not None:
+                timing={"queueMs":round((started-asr_clock.enqueued)*1000),"decodeMs":round((time.monotonic()-started)*1000)}
+            emit("segment", role=role, ms=start_ms, endMs=end_ms, lang=info.language, alternative=alternative,**timing,
                  text=convert(text) if info.language == "zh" else text)
         else:
             emit("clipEmpty", role=role, ms=start_ms, endMs=start_ms+round(len(pcm)/16))
@@ -291,7 +365,7 @@ class Utterance:
 def capture(args, pa, api, recognize, on_ready=None, shared=None):
     import numpy as np
     captions=None
-    if getattr(args,"model",None) and not on_ready and not shared:
+    if getattr(args,"model",None):
         try:
             import importlib.util
             spec=importlib.util.spec_from_file_location("desk_streaming",Path(__file__).with_name("streaming.py"))
@@ -317,40 +391,91 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
     queues = {role:queue.Queue(maxsize=4) for role in (["candidate"] if shared else ["candidate","interviewer"])}
     dropped = {}
     drop_lock = threading.Lock()
+    last_packet, outage, restart_at = {}, {}, {}
+    devices_by_role = {}
+    def gap_role(role):
+        return "unknown" if shared else role
+    def finish_gap(role, end):
+        started = outage.pop(role)
+        emit("gap",role=gap_role(role),ms=started,endMs=max(started,end),reason="device_disconnect")
+    def health(now):
+        # Inspect each callback even if the other device keeps the queue busy.
+        with drop_lock:
+            heartbeats = dict(last_packet)
+        for role, stream in devices_by_role.items():
+            last = heartbeats.get(role,0)
+            try:
+                active = stream.is_active()
+            except Exception:
+                active = False
+            label = "共用麥克風 / Shared microphone" if shared else ("系統音訊 / System audio" if role=="interviewer" else "麥克風 / Microphone")
+            if active and now-last<1200:
+                if role in outage and last>outage[role]:
+                    finish_gap(role,last)
+                    emit("warning",role=gap_role(role),ms=last,message=label+" 已恢復 / Signal restored")
+                continue
+            if role not in outage:
+                outage[role]=last
+                segment=segments[role]
+                if segment.frames:
+                    emit("clipEmpty",role=gap_role(role),ms=segment.start,endMs=last)
+                    emit("gap",role=gap_role(role),ms=segment.start,endMs=last,reason="incomplete_audio")
+                segments[role]=Utterance(segment.rate)
+                if captions and (shared or role=="interviewer"):
+                    captions.reset()
+                last_voice.pop(role,None)
+                if speaking.pop(role,False):
+                    emit("speechActivity",role=gap_role(role),active=False,ms=last)
+                emit("warning",role=gap_role(role),ms=last,message=label+" 未收到音訊 / No audio packets")
+            if not active and now>=restart_at.get(role,0):
+                restart_at[role]=now+2000
+                try:
+                    stream.start_stream()
+                except Exception:
+                    pass  # Keep monitoring this device while the other continues.
     def run_asr(jobs):
         while True:
-            item = jobs.get()
-            if item is None:
+            job = jobs.get()
+            if job is None:
                 return
+            asr_clock.enqueued,item=job
+            asr_clock.started=time.monotonic()
             try:
                 if shared:
-                    _, pcm, ms, alternative = item
+                    _, pcm, ms, alternative, *meta = item
                     matcher, refs = shared
                     role = matcher.role(pcm, refs)
-                    recognize(role, pcm, ms, alternative)
+                    if role=="unknown":
+                        emit("reviewAudio",role=role,ms=ms,rate=16000,
+                             pcm=base64.b64encode((np.clip(pcm,-1,1)*32767).astype("<i2").tobytes()).decode("ascii"))
+                    recognize(role, pcm, ms, alternative,*meta)
                 else:
                     recognize(*item)
             except Exception as exc:
-                role, pcm, ms, _ = item
+                role, pcm, ms, *_ = item
                 emit("gap", role="unknown" if shared else role, ms=ms, endMs=ms+round(len(pcm)/16), reason="asr_failed")
                 emit("warning", message="辨識失敗：" + str(exc))
     threads = [threading.Thread(target=run_asr,args=(jobs,)) for jobs in queues.values()]
     for thread in threads:
         thread.start()
-    def enqueue(role, utterance, alternative=""):
+    def enqueue(role, utterance, alternative="", caption_tokens=None):
         if utterance is not None:
             jobs = queues[role]
+            item=(role,*utterance,alternative)
+            if caption_tokens:item+= (caption_tokens,)
+            job=(time.monotonic(),item)
             try:
-                jobs.put_nowait((role, *utterance, alternative))
+                jobs.put_nowait(job)
             except queue.Full:
                 # Keep acquisition current instead of processing minutes of old
                 # audio. Surface the loss; never pretend the transcript is complete.
                 try:
-                    lost_role, pcm, ms, _ = jobs.get_nowait()
+                    _,discarded = jobs.get_nowait()
+                    lost_role, pcm, ms, *_ = discarded
                     emit("gap", role="unknown" if shared else lost_role, ms=ms, endMs=ms+round(len(pcm)/16), reason="asr_backlog")
                 except queue.Empty:
                     pass
-                jobs.put_nowait((role, *utterance, alternative))
+                jobs.put_nowait(job)
                 emit("warning", message="辨識跟不上收音，已略過最舊的待辨識片段；請核對逐字稿。 / Recognition backlog: oldest pending audio skipped.")
     def build_stream(role, idx):
         d = pa.get_device_info_by_index(idx)
@@ -360,6 +485,8 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
         segments[role] = Utterance(rate)
         def callback(data, frames, timing, status):
             ms = max(0, round((time.monotonic()-origin-frames/rate)*1000))
+            with drop_lock:
+                last_packet[role]=ms+round(frames*1000/rate)
             lost = bool(status)
             try:
                 packets.put_nowait((role, data, channels, ms))
@@ -375,7 +502,8 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
                        start=False, stream_callback=callback)
     try:
         for role, idx in ([("candidate", args.mic)] if shared else [("interviewer", args.loop), ("candidate", args.mic)]):
-            streams.append(build_stream(role, idx))
+            devices_by_role[role]=build_stream(role, idx)
+            streams.append(devices_by_role[role])
         for stream in streams:
             stream.start_stream()
         emit("ready", ms=round((time.monotonic()-origin)*1000))
@@ -384,7 +512,12 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
         last_meter = {}
         last_voice = {}
         speaking = {}
+        next_health=0
         while True:
+            now=round((time.monotonic()-origin)*1000)
+            if not stop.is_set() and now>=next_health:
+                health(now)
+                next_health=now+200
             if stop.is_set():
                 for stream in streams:
                     if stream.is_active():
@@ -394,8 +527,6 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
             try:
                 role, data, channels, ms = packets.get(timeout=.2)
             except queue.Empty:
-                if any(not x.is_active() for x in streams) and not stop.is_set():
-                    raise RuntimeError("音源已中斷；請結束本場並重新選擇裝置")
                 continue
             with drop_lock:
                 losses = list(dropped.items())
@@ -429,26 +560,30 @@ def capture(args, pa, api, recognize, on_ready=None, shared=None):
             elif was_active and not segment.frames and packet is None:
                 emit("clipEmpty", role="unknown" if shared else role, ms=segment.start, endMs=ms)
             alternative=""
-            if captions and role=="interviewer" and (was_active or segment.frames):
+            caption_tokens=None
+            if captions and (role=="interviewer" or shared) and (was_active or segment.frames):
                 try:
                     audio=x if was_active else np.concatenate(segment.frames)
                     value=captions.push(to_16k(audio,segment.rate))
-                    if value:
+                    if value and not shared:
                         emit("partial",role=role,ms=segment.start,text=value)
                     if packet:
                         alternative=captions.text
-                        if alternative:
+                        if alternative:caption_tokens=captions.final_tokens()
+                        if alternative and not shared:
                             emit("captionEnd",role=role,ms=packet[1],text=alternative)
                         captions.reset()
                 except Exception as exc:
                     emit("warning",message="Live preview unavailable: "+str(exc))
                     captions=None
-            enqueue(role, packet, alternative)
+            enqueue(role, packet, alternative,caption_tokens)
     finally:
+        for role in list(outage):
+            finish_gap(role,round((time.monotonic()-origin)*1000))
         for stream in streams:
             stream.close()
         for role, segment in segments.items():
-            enqueue(role, segment.flush(), captions.text if captions and role=="interviewer" else "")
+            enqueue(role, segment.flush(), captions.text if captions and (shared or role=="interviewer") else "")
         for jobs in queues.values():
             jobs.put(None)
         for thread in threads:

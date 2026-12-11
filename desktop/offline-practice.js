@@ -30,7 +30,7 @@ async function startOffline(){
   const manifest=await call("offlineBegin",{topic,locale:deskLocale()});
   const run={manifest,slot:0,audio:null,stopping:false,write:Promise.resolve(),origin:performance.now()};
   resetReadingFollow();offlinePlayer=run;
-  Object.assign(state,{active:manifest.id,offlineRun:true,offlineTitle:manifest.title,offlineRound:1,offlinePaused:false,transcriptOnly:false,
+  Object.assign(state,{active:manifest.id,sessionProfile:{resume:"",job:"",cards:[]},offlineRun:true,offlineTitle:manifest.title,offlineRound:1,offlinePaused:false,transcriptOnly:false,
     rows:[],usage:null,latestQuestionTurn:0,textSequence:0,speaking:{},partial:null,focus:0,rms:{},review:null,realtimeCue:null,readingCue:null,cueHistory:[]});
   await page("live");
   playOfflineClip(run);
@@ -52,13 +52,14 @@ function playOfflineClip(run){
     }
   };
   audio.onended=async()=>{
-    if(run!==offlinePlayer||run.stopping)return;
+    if(run!==offlinePlayer||run.stopping||run.advancing||run.slot!==slot)return;
+    run.advancing=true;
     const row=state.rows.find(t=>t.id===slot+1);
     window.dispatchEvent(new CustomEvent("desk-offline-ended",{detail:{file:s.file,time:performance.now()}}));
     run.write=call("offlineRecord",{id,slot,ms:row.ms});
     try{
       await run.write;if(run.stopping)return;
-      run.slot++;state.speaking={};
+      run.slot++;run.audio=null;state.speaking={};
       if(s.role==="interviewer"){
         const answer=script[run.slot].text;
         row.answer=answer;
@@ -66,8 +67,8 @@ function playOfflineClip(run){
         if(state.page==="live")render();
       }
       if(run.slot===script.length){await stopOffline();return;}
-      playOfflineClip(run);
-    }catch(e){offlineFailure(run,e);}
+      if(!state.offlinePaused)playOfflineClip(run);
+    }catch(e){offlineFailure(run,e);}finally{run.advancing=false;}
   };
   audio.onerror=()=>offlineFailure(run,Error(bi("無法播放本機音檔","The local audio clip could not play.")));
   audio.play().catch(e=>{if(!run.stopping&&e.name!=="AbortError")offlineFailure(run,e);});
@@ -77,9 +78,15 @@ function offlineFailure(run,error){
   state.offlinePaused=true;note(error.message);if(state.page==="live")render();
 }
 async function pauseOffline(){
-  const run=offlinePlayer;if(!run?.audio||run.stopping)return;
-  if(state.offlinePaused){if(run.audio.error){state.offlinePaused=false;playOfflineClip(run);}else if(run.audio.ended){state.offlinePaused=false;await run.audio.onended();}else{await run.audio.play();state.offlinePaused=false;}}
-  else{run.audio.pause();state.offlinePaused=true;}
+  const run=offlinePlayer;if(!run||run.stopping)return;
+  if(state.offlinePaused){
+    state.offlinePaused=false;
+    if(!run.advancing){
+      if(!run.audio||run.audio.error)playOfflineClip(run);
+      else if(run.audio.ended)await run.audio.onended();
+      else try{await run.audio.play();}catch(error){offlineFailure(run,error);}
+    }
+  }else{run.audio?.pause();state.offlinePaused=true;}
   render();
 }
 async function stopOffline(){
@@ -88,7 +95,7 @@ async function stopOffline(){
   try{
     await run.write.catch(()=>{});
     const id=await call("offlineFinish",{id:run.manifest.id});
-    offlinePlayer=null;state.offlineRun=false;state.offlinePaused=false;state.active="";state.speaking={};
+    offlinePlayer=null;state.offlineRun=false;state.offlinePaused=false;state.active="";state.sessionProfile=null;state.speaking={};
     state.review=await call("get",{id});
     await page("review");status(bi("離線演練已保存","Guided practice saved."));
     window.dispatchEvent(new CustomEvent("desk-offline-saved",{detail:{id,time:performance.now()}}));

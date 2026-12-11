@@ -25,12 +25,21 @@ class CaptionStream:
     def reset(self):
         self.stream=self.rec.create_stream()
         self.text=""
+        self.samples=0
+        self.changed_at=0
+
+    def final_tokens(self):
+        result=self.rec.get_result_all(self.stream)
+        return dict(tokens=list(result.tokens),times=list(result.timestamps),scores=list(result.ys_probs),
+                    stable_ms=(self.samples-self.changed_at)/16)
 
     def push(self, pcm):
+        self.samples+=len(pcm)
         self.stream.accept_waveform(16000,pcm)
         while self.rec.is_ready(self.stream):
             self.rec.decode_stream(self.stream)
         value=self.convert(self.rec.get_result(self.stream)).strip()
         if value and value!=self.text:
             self.text=value
+            self.changed_at=self.samples
             return value

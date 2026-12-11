@@ -96,3 +96,12 @@ test("replay links multi-part question by source IDs even if another interviewer
   assert.deepEqual(read(root,id).cues[0].sourceTurns,[6,9]);remove(root,id);remove(root,id);
   assert.deepEqual(read(root,id),{cues:[],audit:null});
 });
+test("spoken and grounded text share the same context, number, unit and translation cases",()=>{
+  const {checkedSpoken,evidenceLines}=require("../desktop/realtime-guard.cjs");
+  for(const c of require("./grounding-cases.json")){
+    const lang=/[\u3400-\u9fff]/u.test(c.say)?"zh":"en";
+    const result=checkedSpoken(c.say,lang,evidenceLines(c.source),true);
+    assert.equal(result.text===c.say,c.ok,JSON.stringify(c));
+    if(c.ok)assert.equal(result.sources[0].quote,c.source);
+  }
+});

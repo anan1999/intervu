@@ -1,5 +1,11 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process');
-const exe=path.resolve(process.argv[2]), out=path.resolve(process.argv[3]), profile=fs.mkdtempSync(path.join(os.tmpdir(),'intervu-ui-'));
+const exe=path.resolve(process.argv[2]),out=path.resolve(process.argv[3]);
+const upgradeMode=['upgrade-old','upgrade-readback'].includes(process.argv[4]);
+const upgradeDir=path.dirname(path.dirname(exe));
+if(upgradeMode&&(!/^upgrade-replay-[a-f0-9]+$/.test(path.basename(upgradeDir))||
+   path.dirname(upgradeDir)!==path.resolve('.build')||path.dirname(out)!==upgradeDir))throw Error('Use an isolated upgrade-replay test directory under .build.');
+const profile=upgradeMode?path.join(upgradeDir,'userData'):fs.mkdtempSync(path.join(os.tmpdir(),'intervu-ui-'));
+if(upgradeMode&&process.argv[4]==='upgrade-old'&&fs.existsSync(profile))throw Error('Old-version seed requires a fresh synthetic profile.');
 const dev=path.basename(exe).toLowerCase()==='electron.exe';
 const selfTest=process.argv[4]==='self';
 const fakeMic=selfTest?['--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+path.resolve('sample/question.wav')]:[];
@@ -10,8 +16,10 @@ async function poll(fn,limit=60000){
  const until=Date.now()+limit;while(Date.now()<until){if(child.exitCode!==null)throw Error('Desktop exited '+child.exitCode);const x=await fn();if(x)return x;await wait(300);}throw Error('Desktop test timed out');
 }
 (async()=>{
- const port=await poll(()=>{try{return fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split('\n')[0]}catch{return false}});
- const tab=await poll(async()=>{try{return (await(await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(t=>t.type==='page'&&t.url.includes('index.html'));}catch{return false;}});
+ const tab=await poll(async()=>{try{
+   const port=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split('\n')[0].trim();
+   return (await(await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(t=>t.type==='page'&&t.url.includes('index.html'));
+ }catch{return false;}});
  ws=new WebSocket(tab.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});
  let id=0;const pending=new Map(),errors=[];
  ws.onmessage=e=>{const msg=JSON.parse(e.data);if(msg.id&&pending.has(msg.id)){pending.get(msg.id)(msg);pending.delete(msg.id);}if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);};
@@ -20,6 +28,49 @@ async function poll(fn,limit=60000){
  await cmd('Runtime.enable');await cmd('Page.enable');
  const click=(selector)=>ev("document.querySelector("+JSON.stringify(selector)+").click()");
  await poll(()=>ev("document.getElementById('status')?.textContent==='就緒'"));
+ if(upgradeMode){
+   const assert=require('node:assert/strict');
+   const version=JSON.parse(fs.readFileSync(path.join(path.dirname(exe),'resources/app/package.json'),'utf8')).version;
+   if(process.argv[4]==='upgrade-old'){
+     assert.equal(version,'0.6.0-beta.5');
+     await ev('start(true,true)');
+     await poll(()=>ev('state.rows.length===3'),180000);
+     await click('[data-action=stop]');
+   }else{
+     assert.notEqual(version,'0.6.0-beta.5');
+     await click('[data-page=review]');
+   }
+   await poll(()=>ev('!!state.review?.meeting.summary&&!state.busy'));
+   const saved=await ev('({id:state.review.meeting.id,mode:state.review.meeting.mode,summary:state.review.meeting.summary,turns:state.review.turns.map(t=>({id:t.id,role:t.role,text:t.text,ms:t.ms}))})');
+   assert.equal(saved.mode,'transcript');
+   assert.deepEqual(saved.turns.map(t=>t.role),['interviewer','candidate','interviewer']);
+   assert.ok(saved.turns.every(t=>t.text));assert.deepEqual(errors,[]);
+   const beforeFile=path.join(upgradeDir,'old-replay.json');
+   if(process.argv[4]==='upgrade-old')fs.writeFileSync(beforeFile,JSON.stringify(saved,null,2));
+   else assert.deepEqual(saved,JSON.parse(fs.readFileSync(beforeFile,'utf8')));
+   fs.writeFileSync(out,JSON.stringify({version,matchingTranscript:true,turns:saved.turns.length,mode:saved.mode}));
+   console.log('PASS '+version+' synthetic replay, three original roles, turns, timestamps, and summary.');
+   await cmd('Page.close');ws.close();return;
+ }
+ if(process.argv[4]==='recover'){
+   const assert=require('node:assert/strict');
+   await ev('start(true,true)');
+   await poll(()=>ev('state.rows.length===3'),180000);
+   const before=await ev('({id:state.active,lines:state.rows.map(r=>[r.id,r.role,r.text])})');
+   await ev('window.preReloadView=true');
+   await cmd('Page.reload');
+   await poll(()=>ev("!window.preReloadView && typeof state!=='undefined' && !!document.querySelector('[data-action=stop]') && state.rows.length===3"));
+   const after=await ev('({id:state.active,lines:state.rows.map(r=>[r.id,r.role,r.text])})');
+   assert.deepEqual(after,before);assert.equal(await ev('state.transcriptOnly'),true);
+   await click('[data-action=stop]');
+   await poll(()=>ev('!state.active&&!state.busy&&state.review?.turns.length===3'));
+   assert.equal(await ev('state.review.meeting.id'),before.id);
+   assert.equal(await ev("desk.invoke('liveSnapshot')"),null);
+   assert.deepEqual(errors,[]);
+   fs.writeFileSync(out,JSON.stringify({restored:true,turns:after.lines.length,stoppedFromRestoredView:true}));
+   console.log('Passed active renderer reload with three fixture ASR turns and saved from restored view.');
+   await cmd('Page.close');ws.close();return;
+ }
  if(process.argv[4]==='offline'){
    const assert=require('node:assert/strict');
    await ev("window.autoRounds=[];window.addEventListener('desk-offline-audio',e=>{if(e.detail.role==='candidate')autoRounds.push([e.detail.round,state.readingCue?.revision,document.getElementById('reading-cue').textContent===state.rows.at(-1).text])})");
@@ -250,7 +301,7 @@ async function poll(fn,limit=60000){
  await click('[data-page=prep]');await click('[data-action=fixture]');
  await poll(()=>ev("document.getElementById('status').textContent.includes('收音已停止')"),180000);
  await click('[data-action=stop]');
- await poll(()=>ev("document.getElementById('status').textContent==='摘要已保存'"),300000);
+ await poll(()=>ev("!!state.review?.meeting.summary&&!state.busy"),300000);
  const receipt=await ev("({summary:document.querySelector('.saved-summary').textContent,rows:[...document.querySelectorAll('.history-line')].map(e=>e.textContent),links:document.querySelectorAll('[data-jump]').length,title:document.title})");
  if(receipt.rows.length!==3||receipt.links<1||errors.length)throw Error(JSON.stringify({receipt,errors}));
  await click('[data-jump]');if(!await ev("document.activeElement.classList.contains('history-line')"))throw Error('timestamp navigation failed');

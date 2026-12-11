@@ -90,5 +90,5 @@ if __name__ == "__main__":
     devices = Devices()
     thread = threading.Thread(target=pacer, args=(devices, scene["clips"]), daemon=True)
     thread.start()
-    desk.capture(SimpleNamespace(mic=0, loop=1, model=model, realtime=True),
+    desk.capture(SimpleNamespace(mic=0, loop=1, model=model, realtime="--text-only" not in sys.argv[3:]),
                  devices, SimpleNamespace(paFloat32=1, paContinue=0), recognize)

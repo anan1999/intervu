@@ -29,23 +29,32 @@ const ownership=/\b(?:personally|single[- ]handedly|sole owner|responsible for|i
 // Allow only whole, standalone evidence disclaimers. A negation in an unrelated
 // clause must never excuse a later causal assertion.
 const limitation=/^(?:(?:no[,，]?\s*)?(?:(?:the |these |those )?(?:measured |observed )?(?:difference|measurements?|results?|data|timings?)(?: alone)? (?:does not|do not|cannot|can't|could not|cannot by itself) (?:establish|prove|demonstrate|show|identify) (?:a |the )?(?:cause|causation|causality|causal (?:link|relationship))|i (?:cannot|can't|could not) (?:establish|infer|confirm|determine|claim) (?:a |the )?(?:cause|causation|causality)(?: from (?:these |the )?(?:measurements|results|data)(?: alone)?)?)|(?:這些|這個|單憑|僅憑|仅凭)?(?:量測|量测|測量|測得的|觀察到的|测量|測試|差異|数据|數據|結果)+(?:結果|數據|差異)?(?:本身|單獨)?(?:不足以|無法|不能|不能據此)(?:證明|确认|確認|推論|判定|證實)(?:因果關係|因果关系|原因))$/iu;
-const numericFact=/^(延遲|延迟|中位延遲|中位延迟|準確率|准确率|記憶體用量|内存用量|吞吐量|median latency|latency|accuracy|memory usage|throughput)\s*(?:為|为|是|：|:|was|is)\s*(\d+(?:\.\d+)?)\s*(毫秒|秒|%|ms|seconds?|mb|gb|fps)$/iu;
 const metricAliases={延遲:"latency",延迟:"latency",中位延遲:"median latency",中位延迟:"median latency",
-  準確率:"accuracy",准确率:"accuracy",記憶體用量:"memory usage",内存用量:"memory usage",吞吐量:"throughput"};
+  推論延遲:"inference latency",推理延迟:"inference latency",平均推論延遲:"mean inference latency",平均推理延迟:"mean inference latency",
+  推論延遲中位數:"median inference latency",推理延迟中位数:"median inference latency",請求延遲:"request latency",請求延遲中位數:"median request latency",
+  "p95 延遲":"p95 latency",準確率:"accuracy",准确率:"accuracy",記憶體用量:"memory usage",内存用量:"memory usage",
+  峰值記憶體用量:"peak memory usage",峰值内存用量:"peak memory usage",吞吐量:"throughput"};
+const metricNames=[...new Set([...Object.keys(metricAliases),...Object.values(metricAliases)])].join("|");
+const quantity=String.raw`(\d+(?:\.\d+)?)\s*(milliseconds?|毫秒|seconds?|秒|ms|s|%|mib|gib|mb|gb|fps)`;
+const numericFact=new RegExp("^("+metricNames+")"+String.raw`\s*(?:(?:為|为|是|:|was|is)\s*`+quantity+
+  String.raw`|(?:從|从|由|went from)\s*`+quantity+String.raw`\s*(?:到|至|降至|升至|變為|变为|to)\s*`+quantity+")$","u");
 function simpleFact(text){
   // Only a single, fully parsed fact can cross languages without a verbatim
   // quote. A baseline label, qualifier or second metric changes its meaning.
   const m=numericFact.exec(text);
   if(!m)return null;
-  const metric=metricAliases[m[1]]||m[1],units={毫秒:"ms",秒:"seconds",second:"seconds"};
-  return [metric,m[2],units[m[3]]||m[3]].join("|");
+  const metric=metricAliases[m[1]]||m[1],units={毫秒:"ms",millisecond:"ms",milliseconds:"ms",秒:"s",second:"s",seconds:"s"};
+  const measure=(value,unit)=>value+" "+(units[unit]||unit);
+  return m[2]?[metric,measure(m[2],m[3])].join("|"):[metric,measure(m[4],m[5]),measure(m[6],m[7])].join("|");
 }
 function evidenceLines(resume){
   const lines=resume.split(/\r?\n\s*\r?\n|\r?\n(?=\s*(?:[-•]|\d+[)]))/u)
     .flatMap(block=>sentences(block,true));
+  let cursor=0;
   return lines.map(quote=>{
     const normalized=canonical(quote.replace(/^\s*[-•]\s*/u,""));
-    return {quote,start:resume.indexOf(quote),normalized,fact:simpleFact(normalized)};
+    const start=resume.indexOf(quote,cursor);if(start>=0)cursor=start+quote.length;
+    return {quote,start,normalized,fact:simpleFact(normalized)};
   }).filter(line=>line.start>=0);
 }
 
@@ -66,9 +75,10 @@ function checkedSpoken(spoken,lang,evidence,final,question=""){
     const fact=simpleFact(normalized);
     const source=evidence.find(row=>row.normalized===normalized || (fact && row.fact===fact));
     if(!inLanguage(line,lang,source))return {text:accepted.join(" "),sources,error:"language"};
-    if(factual.test(line) && metrics.some(rule=>rule.test(question)) && metrics.some(rule=>rule.test(line)) &&
+    const quantified=factual.test(normalized)||/[零〇一二兩两三四五六七八九十半\d]成(?:[零〇一二三四五六七八九半\d]|以上|以下)?/u.test(normalized);
+    if(quantified && metrics.some(rule=>rule.test(question)) && metrics.some(rule=>rule.test(line)) &&
         !metrics.some(rule=>rule.test(line)&&rule.test(question)))return {text:accepted.join(" "),sources,error:"evidence"};
-    if((factual.test(line)||cause.test(line)||attribution.test(line)||ownership.test(line)) && !limitation.test(normalized)){
+    if((quantified||cause.test(normalized)||attribution.test(normalized)||ownership.test(normalized)) && !limitation.test(normalized)){
       // Require a complete source sentence, including its direction, actor,
       // metric, test conditions, precision and units. Token overlap is unsafe.
       if(!source)return {text:accepted.join(" "),sources,error:"evidence"};

@@ -58,6 +58,14 @@ function criticalPanel(issues){
  return '<div class="critical-issues"><strong>'+bi('重大問題需先修正；思考判斷最高 10／25','Critical issues to fix; reasoning capped at 10/25')+'</strong>'+issues.map(i=>'<blockquote>'+esc(i.quote)+'</blockquote><p>'+esc(deskLocale()==='en'?i.reasonEn:i.reasonZh)+'</p>').join('')+'</div>';
 }
 const retryKey=(id,turnId)=>'desk-retry-'+id+'-'+turnId;
+function clearMeetingDrafts(id){
+ const prefixes=['desk-retry-'+id+'-'];
+ if(id.startsWith('practice:'))prefixes.push('desk-answer-'+id.slice(9)+'-');
+ for(let i=localStorage.length-1;i>=0;i--){
+   const key=localStorage.key(i);
+   if(key&&prefixes.some(prefix=>key.startsWith(prefix)))localStorage.removeItem(key);
+ }
+}
 function retryPanel(r){
  const en=deskLocale()==='en';
  return pane(bi('逐題回饋與重答比較','Question feedback and retry comparison'),

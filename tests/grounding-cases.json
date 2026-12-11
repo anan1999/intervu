@@ -1,0 +1,11 @@
+[
+  {"source":"It was never established that median latency was 38 ms.","fragment":"median latency was 38 ms","say":"Median latency was 38 ms.","ok":false},
+  {"source":"In the negative-control simulation, median latency was 38 hours.","fragment":"median latency was 38","say":"Median latency was 38.","ok":false},
+  {"source":"Our partner said I designed a hinge. We did not verify this.","fragment":"I designed a hinge","say":"I designed a hinge.","ok":false},
+  {"source":"The prototype used an optical sensor.","fragment":"９９％","say":"準確率為９９％。","ok":false},
+  {"source":"The prototype used an optical sensor.","fragment":"九成九","say":"準確率是九成九。","ok":false},
+  {"source":"延遲為 25 毫秒。","fragment":"延遲為 25 毫秒。","say":"Latency was 25 ms.","ok":true},
+  {"source":"推論延遲中位數從 78.20 毫秒降至 71.60 毫秒。","fragment":"推論延遲中位數從 78.20 毫秒降至 71.60 毫秒。","say":"Median inference latency went from 78.20 ms to 71.60 ms.","ok":true},
+  {"source":"I designed a hinge.","fragment":"I designed a hinge.","say":"I designed a hinge.","ok":true},
+  {"source":"In the dark-room test, mean latency was 25 ms.","fragment":"In the dark-room test, mean latency was 25 ms.","say":"In the dark-room test, mean latency was 25 ms.","ok":true}
+]

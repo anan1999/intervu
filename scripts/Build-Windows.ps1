@@ -88,7 +88,7 @@ if($LASTEXITCODE){throw 'Core publish failed'}
 New-Item -Force -ItemType Directory $payload,$assets | Out-Null
 Move-Item -LiteralPath "$payload/electron.exe" -Destination "$payload/Intervu Desk.exe"
 New-Item -ItemType Directory -Force "$assets/app","$assets/sample","$assets/licenses" | Out-Null
-foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','self-practice.cjs','question-consistency.cjs','practice-review.cjs','interviewer-voice.cjs','url-import.cjs','practice-ui.js','offline-practice.js','offline-session.cjs','i18n.js','live-cues.js','realtime.cjs','realtime-guard.cjs','interview-questions.cjs','question-session.cjs','provider-policy.cjs','realtime-audit.cjs','renderer.js','desk.css','index.html')){
+foreach($file in @('package.json','main.cjs','preload.cjs','rehearsal.cjs','replay-export.cjs','self-practice.cjs','question-consistency.cjs','practice-review.cjs','interviewer-voice.cjs','url-import.cjs','practice-ui.js','offline-practice.js','offline-session.cjs','i18n.js','live-cues.js','realtime.cjs','realtime-guard.cjs','interview-questions.cjs','question-session.cjs','provider-policy.cjs','realtime-audit.cjs','renderer.js','desk.css','index.html')){
   Copy-Item -LiteralPath "$root/desktop/$file" -Destination "$assets/app"
 }
 foreach($d in @('core','python','models','stream-engine')){SyncDir "$stage/$d" "$assets/$d"}

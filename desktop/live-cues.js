@@ -85,10 +85,19 @@ function syncHistory(saved){
    }
    const stamp=[deskLocale(),state.active,!!row.question,row.text,row.translation,row.translationError,row.answer,row.savedCue?.text,row.liveQuestion?.status,row.role];
    if(!row.historyStamp||stamp.some((v,i)=>v!==row.historyStamp[i])){
-     const open=el.querySelector("details")?.open;el.innerHTML=historyLine(row);
+     const open=el.querySelector("details")?.open;
+     let body=el.querySelector(".turn-body");
+     if(!body){body=document.createElement("div");body.className="turn-body";el.prepend(body);}
+     body.innerHTML=historyLine(row);
      if(open&&el.querySelector("details"))el.querySelector("details").open=true;
      row.historyStamp=stamp;
    }
+   let audio=el.querySelector("audio");
+   if(row.role==="unknown"&&row.reviewUrl){
+     if(!audio){audio=document.createElement("audio");audio.controls=true;audio.preload="none";el.append(audio);}
+     audio.setAttribute("aria-label",bi("重聽這段發言","Replay this voice"));
+     if(audio.src!==row.reviewUrl)audio.src=row.reviewUrl;
+   }else if(audio){audio.pause();audio.remove();}
    lane.count++;
  }
  for(const {log,old} of lanes.values()){
@@ -168,10 +177,10 @@ function quickCardEditor(){
   '<label>'+bi("履歷中的完整原句","One complete sentence from your résumé")+'<textarea id="card-quote" maxlength="240"></textarea></label>'+
   btn("card-add",bi("儲存短答","Save opening line"))+cards.map((c,i)=>'<article><p>'+esc(c.question)+'</p><blockquote>'+esc(c.quote)+'</blockquote>'+btn("card-remove-"+i,bi("移除","Remove"))+'</article>').join("")+'</details>';
 }
-function quickAnswer(question,resume){
+function quickAnswer(question,resume,cards){
  if(!question||!resume)return "";
- const card=availableCards().find(c=>questionKey(c.question)===questionKey(question));
- if(card&&resume===state.quickCards.resume)return card.quote;
+ const card=(cards??availableCards()).find(c=>questionKey(c.question)===questionKey(question));
+ if(card&&resumeSentences(resume).includes(card.quote))return card.quote;
  // Only accept fully matched question forms. Unrecognised qualifiers, actions,
  // negation, different units and tied source sentences fall through to the model.
  const q=question.split(/\bI meant\b|我的意思是|我是問/i).at(-1).trim()
@@ -200,16 +209,16 @@ function quickPanel(them){
  if(!answer)return "";
  return '<p class="labels">'+(partial?bi("可先這樣說 · 等待逐字稿確認","Opening line · transcript pending"):bi("可先這樣說 · 履歷原句","Opening line · résumé wording"))+'</p><blockquote id="quick-answer">'+esc(answer)+'</blockquote>';
 }
-function liveCue(them){
+function liveCue(them,resume=state.resume){
  const partial=state.partial;
  const text=partial?.text||them?.text||"";
  const currentMs=partial?.ms??them?.ms??0;
  const previous=state.rows.findLast(t=>t.role==="candidate"&&t.ms<currentMs);
- if(state.cueKey!==text||state.cueResume!==state.resume||state.cuePrevious!==previous?.id){
-  state.cueKey=text;state.cueResume=state.resume;state.cuePrevious=previous?.id;
-  state.cue=resumeCue(text,state.resume);state.contextCue=false;
+ if(state.cueKey!==text||state.cueResume!==resume||state.cuePrevious!==previous?.id){
+  state.cueKey=text;state.cueResume=resume;state.cuePrevious=previous?.id;
+  state.cue=resumeCue(text,resume);state.contextCue=false;
   if(!state.cue&&previous&&/如果|那麼|接下來|不一致|為什麼|what if|what next|why|in that case|how so/i.test(text)){
-   state.cue=resumeCue(previous.text,state.resume);state.contextCue=!!state.cue;
+   state.cue=resumeCue(previous.text,resume);state.contextCue=!!state.cue;
   }
  }
  return (partial?'<p class="labels">'+bi("即時字幕・辨識中","Live caption · provisional")+'</p><p id="live-caption">'+esc(partial.text)+'</p>':'')+

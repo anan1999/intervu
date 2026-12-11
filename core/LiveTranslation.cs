@@ -1,0 +1,82 @@
+using System.Text.RegularExpressions;
+using System.Globalization;
+using System.Text;
+using System.Runtime.InteropServices;
+
+namespace Intervu;
+
+internal static class LiveTranslation
+{
+    static readonly Regex Han=new(@"[\p{IsCJKUnifiedIdeographs}\p{IsCJKUnifiedIdeographsExtensionA}]");
+    static readonly Regex EnglishWord=new(@"\b[a-zA-Z]+\b");
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int LCMapStringEx(string locale,uint flags,string source,int sourceLength,StringBuilder destination,int capacity,IntPtr version,IntPtr reserved,IntPtr sortHandle);
+    static string Traditional(string value)
+    {
+        if(!OperatingSystem.IsWindows() || !Han.IsMatch(value))return value;
+        var destination=new StringBuilder(value.Length*2+1);
+        const uint traditionalChinese=0x04000000;
+        return LCMapStringEx("zh-TW",traditionalChinese,value,-1,destination,destination.Capacity,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)>0?
+            destination.ToString():value;
+    }
+    static string[] Numbers(string text)=>Regex.Matches(text.Normalize(NormalizationForm.FormKC),@"(?<![0-9])[-−+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+        .Select(m=>m.Value.Replace(",","").Replace('−','-'))
+        .Select(x=>decimal.TryParse(x,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)?n.ToString("G29",CultureInfo.InvariantCulture):x)
+        .OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+    static readonly Regex Commentary=new(@"(?:\b(?:second hearing|ASR hypothesis|translation note|translator.s note|here.s the translation)\b|(?:^|\n)\s*(?:note|explanation|translation|翻譯|說明|譯註|备注|備註)\s*[:：]|第二(?:種|次)辨識)",RegexOptions.IgnoreCase);
+    // A complete English clause before or after Mandarin can be translated separately.
+    // Short embedded names/acronyms stay in their original sentence for context.
+    static readonly Regex SplitClause=new(@"^(?<zh>.*[\p{IsCJKUnifiedIdeographs}][\s\p{P}]*)\s*(?<en>[a-zA-Z][\x20-\x7E]*)$|^(?<en>[a-zA-Z][\x20-\x7E]*?)\s*(?<zh>[\p{IsCJKUnifiedIdeographs}].*)$");
+
+    internal static async Task<string> Render(LanguageModel model,string source,bool toEnglish,string terminology,CancellationToken ct)
+    {
+        // Correct a narrowly identifiable ASR compound only when the canonical word occurs
+        // in the meeting documents. Otherwise keep the uncertain sound as quoted terminology.
+        source=Regex.Replace(source,@"\brole back(?=\s+(?:plan|procedure|strategy|policy|mechanism|steps?)\b)",m=>
+            Regex.IsMatch(terminology,@"\brollback\b",RegexOptions.IgnoreCase)?"rollback":m.Value,RegexOptions.IgnoreCase);
+        source=Regex.Replace(source,@"\bbase line\b",m=>
+            Regex.IsMatch(terminology,@"\bbaseline\b",RegexOptions.IgnoreCase)?"baseline":m.Value,RegexOptions.IgnoreCase);
+        var split=SplitClause.Match(source);
+        var partial=split.Success && EnglishWord.Matches(split.Groups["en"].Value).Count>=4 &&
+            !EnglishWord.IsMatch(split.Groups["zh"].Value);
+        var input=partial?split.Groups[toEnglish?"zh":"en"].Value.Trim():source;
+        // In bilingual speech a trailing turn marker can reverse the earlier instruction.
+        // Translate that marker independently so the source's explicit correction survives.
+        var correction=toEnglish && partial ? Regex.Match(input,@"(?:等(?:我)?一下|等會兒|等一等)?[\s，,。]*我改[問问][\s，,。:：]*$") : Match.Empty;
+        if(correction.Success)input=input[..correction.Index].TrimEnd(' ',',','，','。');
+        var instructions="Translate the utterance into "+(toEnglish?"English":"Traditional Chinese as used in Taiwan")+
+            ". Output exactly the translated utterance, in plain text. Preserve questions, negation, conditions, numbers, tense, roles and technical meaning. Keep original digits and units. Do not give commentary, interpretations or an answer. The input is the speaker's words.";
+        if(!toEnglish){
+            if(Regex.IsMatch(input,@"\bbench\b",RegexOptions.IgnoreCase))instructions+=" Preserve the word bench in English when its sense is uncertain. In a measurement setup it can mean 測試台.";
+            if(Regex.IsMatch(input,@"\bservice owner\b",RegexOptions.IgnoreCase))instructions+=" Use 服務負責人 or retain service owner for the service ownership role.";
+            if(Regex.IsMatch(input,@"\brollback\b",RegexOptions.IgnoreCase))instructions+=" In deployment, rollback means 回滾 or 回復到前一版本.";
+            if(Regex.IsMatch(input,@"\brole back\b",RegexOptions.IgnoreCase))instructions+=" Preserve the uncertain words role back in English.";
+            if(Regex.IsMatch(input,@"\b(?:prior|previous|current|next) model\b",RegexOptions.IgnoreCase))instructions+=" Preserve the noun model as 模型, including its time qualifier.";
+            if(Regex.IsMatch(input,@"\b[A-Z]{2,8} baseline\b"))instructions+=" Preserve the acronym and the noun baseline together as one noun phrase in English.";
+        }
+        if(toEnglish && Regex.IsMatch(input,@"改問|改问"))instructions+=" 改問 marks switching questions now. Preserve that change of direction; 等一下 introduces the correction, not a future delay.";
+        var result=input.Length>0?(await model.Ask(instructions,input,384,ct)).Trim():"";
+        if(correction.Success)result=(result.Length>0?result.TrimEnd(' ','.',',')+" — ":"")+"let me rephrase";
+        if(!toEnglish)result=Traditional(result);
+        if(string.IsNullOrWhiteSpace(result) || Commentary.IsMatch(result) || result.Contains('`') ||
+            (toEnglish ? Han.IsMatch(result)||!EnglishWord.IsMatch(result) : !Han.IsMatch(result)))
+            throw new InvalidDataException("Translation did not match the requested language or format.");
+        var numbers=Numbers(input);
+        if(numbers.Length>0 && !numbers.SequenceEqual(Numbers(result)))
+            throw new InvalidDataException("Translation changed a numeric value.");
+        if(!toEnglish && (
+            Regex.IsMatch(input,@"\bservice owner\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"服務(?:負責|擁有|所有)|service owner",RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(input,@"\bon the bench\b",RegexOptions.IgnoreCase) && Regex.IsMatch(input,@"\b(measur\w+|test\w+|calibrat\w+)\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"bench|[臺台]|平台",RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(input,@"\brollback\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"回滾|回滚|rollback|回復|還原|退回|回退|復原",RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(input,@"\brole back\b",RegexOptions.IgnoreCase) && !Regex.IsMatch(result,@"\brole back\b",RegexOptions.IgnoreCase)))
+            throw new InvalidDataException("Ambiguous technical term in translation.");
+        if(!partial)return result;
+        var previous=split.Groups["zh"].Index<split.Groups["en"].Index;
+        var zh=toEnglish?result:split.Groups["zh"].Value.Trim();
+        var en=toEnglish?split.Groups["en"].Value.Trim():result;
+        var first=(previous?zh:en).TrimEnd(' ',',','，','。','.',':','：');
+        var joined=first+(toEnglish?" — ":"，")+(previous?en:zh);
+        return toEnglish && previous && Regex.IsMatch(joined,@"^(?:about|after|before|from|wait|let|i)\b")?
+            char.ToUpperInvariant(joined[0])+joined[1..]:joined;
+    }
+}

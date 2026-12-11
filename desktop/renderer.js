@@ -111,7 +111,9 @@ function followQuestion(){
  if(held&&held.revision!==shownRevision){shownRevision=held.revision;shownSince=now;}
  const text=completeCue(cue);
  const turn=state.rows.findLast(t=>t.id===cue?.turn);
- const newerQuestion=turn&&(state.partial?.ms>turn.ms||turn.liveQuestion?.revision>cue.questionRevision);
+ // An unconfirmed caption can remain on screen while ASR finalizes a later
+ // turn. Hold through speech, then promote the latest committed answer.
+ const newerQuestion=turn&&turn.liveQuestion?.revision>cue.questionRevision;
  if(!held||!text||!state.active||cue.meeting!==state.active||state.readingPaused||state.feedBrowsing||state.offlinePaused||
     Object.values(state.speaking||{}).some(Boolean)||newerQuestion||cue.revision<held.revision||
     (cue.turn!=null&&cue.turn<state.latestQuestionTurn)||(cue.revision===held.revision&&held.text===text)){
@@ -216,7 +218,7 @@ function syncRealtimePanel(){
  direction.hidden=!directionText;
  if(direction.querySelector("p").textContent!==directionText)direction.querySelector("p").textContent=directionText;
  const evidence=$("reading-sources"),cited=(held||cue).sources||[];
- const quotes=cited.filter(s=>s.quote&&state.resume.slice(s.start,s.start+s.length)===s.quote).map(s=>s.quote);
+ const quotes=cited.filter(s=>s.quote&&(state.sessionProfile?.resume??state.resume).slice(s.start,s.start+s.length)===s.quote).map(s=>s.quote);
  const citationBody=evidence.querySelector("div"),quoteText=quotes.join("\n\n");
  if(citationBody.textContent!==quoteText)citationBody.textContent=quoteText;
  evidence.hidden=!quotes.length;
@@ -232,25 +234,61 @@ function syncRealtimePanel(){
  const announcement=waiting.length?bi("有待看回答","Answer waiting"):"";
  const reader=panel.querySelector(":scope > .rt-reader");
  if(reader.textContent!==announcement)reader.textContent=announcement;
- const visible=nextCue?current:reading;
- if(completeCue(cue)&&visible.textContent&&visible.dataset.pendingPaint!==String(cue.revision)){
-   const revision=String(cue.revision);
-   visible.dataset.pendingPaint=revision;
-   requestAnimationFrame(()=>requestAnimationFrame(()=>{
-     if(!visible.isConnected||visible.dataset.revision!==revision||!visible.getClientRects().length)return;
-     const box=visible.getBoundingClientRect(),viewport=feed.getBoundingClientRect();
-     if(box.bottom<=viewport.top||box.top>=viewport.bottom){delete visible.dataset.pendingPaint;return;}
-     current.dataset.visibleRevision=revision;
-     current.dataset.visibleAt=String(performance.now());
-     if(Number.isSafeInteger(cue.questionId)&&Number.isSafeInteger(cue.questionRevision)&&cue.meeting===state.active){
-       call("cueVisible",{meeting:cue.meeting,questionId:cue.questionId,revision:cue.questionRevision,attempt:cue.attempt??1}).catch(()=>{});
-     }
-     visible.dispatchEvent(new CustomEvent("desk-cue-visible",{bubbles:true,detail:{
-       meeting:cue.meeting,questionId:cue.questionId,questionRevision:cue.questionRevision,revision:cue.revision,receivedAt:cue.receivedAt,at:Number(current.dataset.visibleAt)
-     }}));
-   }));
+ trackPaint(reading,held,"primary");
+ trackPaint(current,nextCue,"next");
+ for(const group of feed.querySelectorAll(".feed-earlier,.feed-later")){
+   const slot=group.classList.contains("feed-earlier")?"history":"queued";
+   for(const entry of group.children)trackPaint(entry.children[1],entry.renderedCue,slot);
  }
 }
+// Verify the first full sentence after two frames. A queued answer can already
+// be readable while the candidate is holding or speaking from another answer.
+const seenPaints=new Set();
+let paintMeeting=null;
+function trackPaint(el,cue,slot){
+ if(!cue||!el.textContent||!completeCue(cue))return;
+ if(paintMeeting!==state.active){paintMeeting=state.active;seenPaints.clear();}
+ const text=el.textContent,ending=/[。！？]|[.!?](?=\s|$)/u.exec(text);
+ const length=ending?ending.index+ending[0].length:text.length;
+ const key=cue.revision+"\x00"+text.slice(0,length);
+ if(seenPaints.has(key)||el.paintPending===key)return;
+ el.paintPending=key;
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+   if(el.paintPending!==key)return;
+   el.paintPending=null;
+   if(seenPaints.has(key)||cue.meeting!==state.active||state.windowHidden||document.hidden||
+      !el.isConnected||!el.checkVisibility()||!el.firstChild||el.textContent!==text)return;
+   const feed=el.closest(".answer-feed");if(!feed)return;
+   const viewport=feed.getBoundingClientRect(),range=document.createRange();
+   range.setStart(el.firstChild,0);range.setEnd(el.firstChild,length);
+   const lines=Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0);
+   const readable=r=>{
+     if(r.left<Math.max(0,viewport.left)-0.5||r.top<Math.max(0,viewport.top)-0.5||
+        r.right>Math.min(innerWidth,viewport.right)+0.5||r.bottom>Math.min(innerHeight,viewport.bottom)+0.5)return false;
+     const y=(r.top+r.bottom)/2,pad=Math.min(1,r.width/2);
+     return [r.left+pad,(r.left+r.right)/2,r.right-pad].every(x=>el.contains(document.elementFromPoint(x,y)));
+   };
+   if(!lines.length||!lines.every(readable))return;
+   seenPaints.add(key);
+   const at=performance.now(),current=$("realtime-cue");
+   current.dataset.visibleRevision=String(cue.revision);current.dataset.visibleAt=String(at);
+   if(Number.isSafeInteger(cue.questionId)&&Number.isSafeInteger(cue.questionRevision)){
+     call("cueVisible",{meeting:cue.meeting,questionId:cue.questionId,revision:cue.questionRevision,attempt:cue.attempt??1}).catch(()=>{});
+   }
+   el.dispatchEvent(new CustomEvent("desk-cue-visible",{bubbles:true,detail:{
+     meeting:cue.meeting,turn:cue.turn,questionId:cue.questionId,questionRevision:cue.questionRevision,
+     sourceTurns:cue.sourceTurns,revision:cue.revision,slot,receivedAt:cue.receivedAt,at
+   }}));
+ }));
+}
+let visibleCheckFrame=0;
+function checkScrolledCue(){
+ if(visibleCheckFrame||state.page!=="live"||document.hidden)return;
+ visibleCheckFrame=requestAnimationFrame(()=>{visibleCheckFrame=0;syncRealtimePanel();});
+}
+document.addEventListener("visibilitychange",checkScrolledCue);
+window.addEventListener("scroll",checkScrolledCue,{passive:true});
+window.addEventListener("resize",checkScrolledCue);
 function updateRealtimeCue(e){
  if((e.meeting!==state.active&&!state.awaitingRealtimeStart)||!Number.isSafeInteger(e.revision))return;
  const old=state.realtimeCue;
@@ -311,7 +349,7 @@ function live(){
  const title=shared?bi("共用麥克風","Shared mic"):T("雙音軌輸入");
  const usage=state.usage?'<span>'+bi("本場請求","Requests")+' '+esc(state.usage.requests)+' · '+esc(state.usage.tokens)+' tokens</span>':"";
  const audio='<div class="capture-bar"><strong>'+title+'</strong>'+meters+usage+'<span id="overlap-note" '+(state.speaking?.interviewer&&state.speaking?.candidate?'':'hidden')+'>'+bi("雙方同時發言","Overlapping speech")+'</span></div>';
- const context=liveCue(them)+quickPanel(q);
+ const context=liveCue(them,state.sessionProfile?.resume??state.resume)+quickPanel(q);
  const contextPanel=context?'<section class="pane question">'+context+'</section>':"";
  const evidence='<section class="pane answer" '+(state.config.realtime||!q?.evidence?'hidden':'')+'><details><summary>'+T("本題提供給模型的履歷段落")+'</summary><p id="draft">'+esc(q?.evidence||"")+'</p></details></section>';
  const offline=state.offlineRun;
@@ -352,9 +390,30 @@ function questionReview(doc){
      .map(t=>'<button class="timestamp" data-jump="'+t.id+'">'+clock(t.ms)+'</button>').join(" ");
    return '<li><strong>'+esc(q.text)+'</strong><small> '+bi("版本","Version")+' '+esc(q.revision)+' · '+esc(statusLabel(q.status))+latency+'</small><div>'+links+'</div></li>';
  }).join("");
- const gaps=(doc.gaps||[]).map(g=>'<li>'+clock(g.ms)+' – '+clock(g.end)+' · '+roleName(g.role)+' · '+esc(localMessage(g.reason))+'</li>').join("");
+ const gaps=(doc.gaps||[]).map(g=>'<li>'+clock(g.ms)+' – '+clock(g.end)+' · '+roleName(g.role)+' · '+esc(g.reason==="device_disconnect"?bi("音訊裝置已斷線","Audio device disconnected"):localMessage(g.reason))+'</li>').join("");
  return (questions?pane(bi("提問與修訂","Questions and revisions"),'<ol class="question-list">'+questions+'</ol>'):"")+
    (gaps?pane(bi("收音缺口","Capture gaps"),'<ul>'+gaps+'</ul>'):"");
+}
+const summaries=new Map();
+function makeSummary(id){
+ if(summaries.has(id))return;
+ const task=call("summary",{id}).then(async()=>{
+   const updated=await call("get",{id});
+   if(state.review?.meeting.id===id)state.review=updated;
+ }).catch(error=>{
+   if(state.review?.meeting.id===id&&state.page==="review")note(error.message);
+ }).finally(()=>{
+   summaries.delete(id);
+   if(state.page==="review"&&state.review?.meeting.id===id)render();
+ });
+ summaries.set(id,task);
+}
+const exportFields=[["hints","即時提示","Live cues"],["revisions","題目修訂","Question revisions"],["audit","核對結果","Audit"],["sources","履歷引文","Résumé citations"]];
+function exportControls(r){
+ const id=r.meeting.id;
+ if(state.exportId!==id){state.exportId=id;state.exportSections=Object.fromEntries(exportFields.map(([key])=>[key,true]));}
+ const opts=exportFields.map(([key,zh,en])=>'<label><input type="checkbox" data-export-field="'+key+'" '+(state.exportSections[key]?'checked':'')+'>'+bi(zh,en)+'</label>').join(" ");
+ return (r.meeting.kind||r.meeting.mode==="transcript"?"":'<details><summary>'+bi("匯出內容","Export options")+'</summary><div class="voice-controls">'+opts+'</div></details>')+btn("export",T("匯出 Markdown"));
 }
 function review(){
  const r=state.review;
@@ -363,10 +422,10 @@ function review(){
    const turn=r?.turns.find(t=>clock(t.ms)===stamp);
    return turn?'<button class="timestamp" data-jump="'+turn.id+'">'+stamp+'</button>':label;
  });
- const lines=r?.turns.map(t=>'<article class="history-line" id="turn-'+t.id+'" tabindex="-1"><small class="timestamp">'+clock(t.ms)+'</small>　'+(t.role==="unknown"?bi("說話者待確認","Unassigned speaker"):t.role==="candidate"?(mock?T("模擬應試者"):T("我")):((mock||self)&&t.id>1?T("面試官追問"):T("面試官")))+
+ const lines=r?.turns.map(t=>'<article class="history-line" id="turn-'+t.id+'" tabindex="-1"><small class="timestamp">'+clock(t.ms)+'</small>　'+(t.role==="unknown"?bi("說話者待確認","Unassigned speaker"):t.role==="candidate"?((mock||offline)?T("模擬應試者"):T("我")):((mock||self)&&t.id>1?T("面試官追問"):T("面試官")))+
    (t.clip?("<audio controls preload=\"metadata\" aria-label=\""+T("播放錄音")+"\" src=\"")+esc(t.clip)+'"></audio>':'')+
    '<p>'+highlightAnswer(t,r.meeting.coach)+'</p><p>'+esc(t.translation)+'</p>'+(!mock&&!self&&!offline&&!transcript&&!t.translation?'<small>'+esc(statusLabel(t.translationStatus||"unknown"))+'</small> '+btn("retry-translation-"+t.id,bi("補譯這段","Translate this turn")):'')+(self&&t.file?'<details><summary>'+bi('錄音辨識原文','Original transcript')+'</summary>'+esc(t.raw)+'</details>':'')+(mock&&t.script?("<details><summary>"+T("合成音檔原稿")+"</summary>")+esc(t.script)+'</details>':'')+(!transcript&&t.answer?'<details '+(mock?'open':'')+("><summary>"+T("回答建議")+"</summary><p>")+esc(t.answer)+'</p>'+citations(t,r.meeting.resume)+'</details>':'')+'</article>').join("");
- return head((self||mock||offline)?T("演練回放"):T("面後回顧"),T("逐字稿保存在此 Windows 使用者的本機資料夾。"))+'<div class="grid deskgrid"><div class="stack">'+(r?(self?coachPanel(r):'')+pane(esc(r.meeting.title),'<div class="saved-summary">'+(self?r.turns.filter(t=>t.role==="interviewer").map(t=>'<p><button class="timestamp" data-jump="'+t.id+'">'+clock(t.ms)+'</button> '+esc(deskLocale()==="en"?t.text:t.translation)+'</p>').join(""):summary)+'</div>'+(mock?("<details><summary>"+T("本場職缺說明")+"</summary>")+esc(r.meeting.job)+'</details>':'')+'<div class="flex">'+((mock||self||offline||transcript)?'':btn("summary",T("產生／更新摘要")))+btn("export",T("匯出 Markdown"))+(!state.active?btn("delete-meeting",bi("刪除本場","Delete interview")):"")+'</div>')+questionReview(r)+(transcript?"":realtimeReview(r))+pane(transcript?bi("原文逐字稿","Original transcript"):T("雙語逐字稿"),lines||T("沒有定稿發言。")):pane(T("面試紀錄"),T("從右側選擇場次。")))+'</div>'+pane(T("場次"),state.history.map(h=>btn("open-"+esc(h.id),esc(h.title)+(h.status==="interrupted"?T("（中斷）"):""))).join(" ")||T("尚無紀錄"))+'</div>';
+ return head((self||mock||offline)?T("演練回放"):T("面後回顧"),T("逐字稿保存在此 Windows 使用者的本機資料夾。"))+'<div class="grid deskgrid"><div class="stack">'+(r?(self?coachPanel(r):'')+pane(esc(r.meeting.title),'<div class="saved-summary">'+(self?r.turns.filter(t=>t.role==="interviewer").map(t=>'<p><button class="timestamp" data-jump="'+t.id+'">'+clock(t.ms)+'</button> '+esc(deskLocale()==="en"?t.text:t.translation)+'</p>').join(""):summary)+'</div>'+(mock?("<details><summary>"+T("本場職缺說明")+"</summary>")+esc(r.meeting.job)+'</details>':'')+'<div class="flex">'+((mock||self||offline||transcript)?'':btn("summary",summaries.has(r.meeting.id)?bi("摘要生成中","Generating summary"):T("產生／更新摘要")))+exportControls(r)+(!state.active?btn("delete-meeting",bi("刪除本場","Delete interview")):"")+'</div>')+questionReview(r)+(transcript?"":realtimeReview(r))+pane(transcript?bi("原文逐字稿","Original transcript"):T("雙語逐字稿"),lines||T("沒有定稿發言。")):pane(T("面試紀錄"),T("從右側選擇場次。")))+'</div>'+pane(T("場次"),state.history.map(h=>btn("open-"+esc(h.id),esc(h.title)+(h.status==="interrupted"?T("（中斷）"):""))).join(" ")||T("尚無紀錄"))+'</div>';
 }
 function citations(turn,resume){
  return (turn.sources||[]).map((c,i)=>{
@@ -398,6 +457,7 @@ function render(){
  for(const nav of document.querySelectorAll("[data-page]"))nav.setAttribute("aria-current",(nav.dataset.page===state.page||(nav.dataset.page==="prep"&&["self","preview"].includes(state.page)))?"page":"false");
  applyChrome();
  $("view").querySelectorAll("button").forEach(b=>b.disabled=b.id!=="stop-question-voice"&&(state.busy||(!!recorder&&b.dataset.action!=="self-record")));
+ const summaryButton=document.querySelector('[data-action="summary"]');if(summaryButton&&summaries.has(state.review?.meeting.id))summaryButton.disabled=true;
  if($("personal-answer"))$("personal-answer").disabled=state.busy||!!recorder;
  document.querySelectorAll("[data-page],#locale").forEach(b=>b.disabled=state.busy||!!recorder);
 }
@@ -409,15 +469,18 @@ async function settings(){
  state.config=await call("saveConfig",v);state.setupDraft=null;
 }
 document.addEventListener("input",e=>{
+ if(e.target.dataset?.exportField&&state.exportSections)state.exportSections[e.target.dataset.exportField]=e.target.checked;
  const turn=e.target.dataset?.questionEdit;
  if(turn){const row=state.rows.find(r=>r.id===Number(turn));if(row)row.editedQuestion=e.target.value;}
 });
 async function start(demo,transcriptOnly=false){
  if(state.active)throw Error(T("請先結束目前場次"));
- state.transcriptOnly=transcriptOnly;state.demo=demo;if(demo){Object.assign(state,await call("sample"));}
+ clearReviewAudio();state.transcriptOnly=transcriptOnly;state.demo=demo;if(demo){Object.assign(state,await call("sample"));}
+ state.sessionProfile=Object.freeze({resume:transcriptOnly?"":state.resume,job:transcriptOnly?"":state.job,cards:transcriptOnly?[]:availableCards().map(c=>({...c}))});
  state.rows=[];state.usage=null;state.latestQuestionTurn=0;state.textSequence=0;state.speaking={};state.partial=null;state.focus=0;state.rms={};state.review=null;status(T("正在載入語音模型"));
  resetReadingFollow();state.realtimeCue=null;state.readingCue=null;state.cueHistory=[];state.awaitingRealtimeStart=true;
- try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),resume:transcriptOnly?"":state.resume,job:transcriptOnly?"":state.job,mic:state.mic,loop:state.loop,them:transcriptOnly?"auto":state.them,me:transcriptOnly?"auto":state.me,shared:transcriptOnly?false:!!state.shared,demo,transcriptOnly});}
+ try{state.active=await call("start",{title:state.title||new Date().toLocaleString(),...state.sessionProfile,mic:state.mic,loop:state.loop,them:transcriptOnly?"auto":state.them,me:transcriptOnly?"auto":state.me,shared:transcriptOnly?false:!!state.shared,demo,transcriptOnly});}
+ catch(error){state.sessionProfile=null;clearReviewAudio();throw error;}
  finally{state.awaitingRealtimeStart=false;}
  if(state.realtimeCue?.meeting!==state.active){state.realtimeCue=null;state.readingCue=null;}
  state.voiceRoles=[];await page("live");
@@ -529,7 +592,10 @@ document.addEventListener("click",async e=>{
  else if(a==="begin"||a==="fixture")await start(a==="fixture");
  else if(a==="prep")await page("prep");
  else if(a==="stop"&&state.offlineRun){await stopOffline();}
- else if(a==="stop"){status(T("正在保存發言及處理中的譯文"));const id=await call("stop");state.active="";state.review=await call("get",{id});await page("review");status(T("逐字稿已保存，正在歸納"));await call("summary",{id});state.review=await call("get",{id});status(T("摘要已保存"));}
+ else if(a==="stop"){
+   status(T("正在保存發言及處理中的譯文"));const id=await call("stop");state.active="";state.sessionProfile=null;clearReviewAudio();
+   state.review=await call("get",{id});await page("review");status(bi("逐字稿已保存","Transcript saved"));makeSummary(id);
+ }
  else if(a.startsWith("open-"))state.review=await call("get",{id:a.slice(5)});
  else if(a==="rt-audit"){
    status(bi("Codex 正在核對提示與履歷","Codex is reviewing cues against the résumé"));
@@ -537,20 +603,44 @@ document.addEventListener("click",async e=>{
    await call("realtimeAudit",{id,locale:deskLocale()});
    state.review=await call("get",{id});status(bi("提示核對已保存","Cue review saved"));
  }
- else if(a==="summary"){await call("summary",{id:state.review.meeting.id});state.review=await call("get",{id:state.review.meeting.id});}
+ else if(a==="summary"){makeSummary(state.review.meeting.id);}
  else if(a.startsWith("retry-translation-")){
    const id=state.review.meeting.id;await call("retryTranslation",{id,turn:Number(a.slice(18))});state.review=await call("get",{id});
  }
  else if(a==="delete-meeting"){
    const m=state.review.meeting;
    if(window.confirm(bi("永久刪除本場逐字稿、回答、摘要、提示回放與演練錄音？","Permanently delete this interview, transcript, answers, summary, saved cues and rehearsal recordings?")+"\n"+m.title)){
-     await call("deleteMeeting",{id:m.id,confirmed:true});state.review=null;await page("review");status(bi("本場已刪除","Interview deleted"));
+     await call("deleteMeeting",{id:m.id,confirmed:true});clearMeetingDrafts(m.id);state.review=null;await page("review");status(bi("本場已刪除","Interview deleted"));
    }
  }
- else if(a==="export"){if(await call("export",{id:state.review.meeting.id,locale:deskLocale()}))note(T("已匯出"));}
+ else if(a==="export"){if(await call("export",{id:state.review.meeting.id,locale:deskLocale(),sections:{...state.exportSections}}))note(T("已匯出"));}
  }catch(err){note(err.message);status(state.active?T("面談進行中"):T("請檢查設定"));}finally{state.busy=false;render();}
 });
-window.desk.onEvent(e=>{
+const reviewClips=new Map();
+function releaseReviewClip(ms){
+ const url=reviewClips.get(ms);
+ if(url){URL.revokeObjectURL(url);reviewClips.delete(ms);const row=state.rows.find(t=>t.ms===ms&&t.reviewUrl===url);if(row)delete row.reviewUrl;}
+}
+function clearReviewAudio(){for(const ms of reviewClips.keys())releaseReviewClip(ms);}
+function reviewAudio(e){
+ if(e.role!=="unknown"||e.rate!==16000||!Number.isFinite(e.ms)||typeof e.pcm!=="string"||e.pcm.length>854000)return;
+ let bytes;try{bytes=Uint8Array.from(atob(e.pcm),c=>c.charCodeAt(0));}catch{return;}
+ if(!bytes.length||bytes.length%2||bytes.length>640000)return;
+ const header=new ArrayBuffer(44),v=new DataView(header),h=new Uint8Array(header);
+ const tag=(at,s)=>h.set([...s].map(c=>c.charCodeAt(0)),at);
+ tag(0,"RIFF");v.setUint32(4,36+bytes.length,true);tag(8,"WAVE");tag(12,"fmt ");v.setUint32(16,16,true);
+ v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);
+ v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,"data");v.setUint32(40,bytes.length,true);
+ releaseReviewClip(e.ms);
+ if(reviewClips.size>=32)releaseReviewClip(reviewClips.keys().next().value);
+ const url=URL.createObjectURL(new Blob([header,bytes],{type:"audio/wav"}));reviewClips.set(e.ms,url);
+ const row=state.rows.find(t=>t.role==="unknown"&&t.ms===e.ms);
+ if(row){row.reviewUrl=url;if(state.page==="live")render();}
+}
+let restoring=true;
+const earlyEvents=[];
+function receiveDeskEvent(e){
+ if(e.evt==="windowVisibility"){state.windowHidden=!!e.hidden;if(!e.hidden)checkScrolledCue();return;}
  if(e.meeting&&e.meeting!==state.active&&!state.awaitingRealtimeStart)return;
  if(e.evt==="realtimeUsage"){state.usage={requests:e.requests,tokens:e.tokens};if(state.page==="live")render();return;}
  if(e.evt==="questionStatus"){
@@ -564,12 +654,13 @@ window.desk.onEvent(e=>{
  }
  if(e.evt==="realtimeCue"){updateRealtimeCue({...e,receivedAt:performance.now()});return;}
  if(e.evt==="sampleReady"){status(bi("現在請單獨說話五秒","Speak alone for five seconds now"));return;}
- if(e.evt==="speakerAssigned"&&state.active===e.meeting){const row=state.rows.find(t=>t.id===e.turn);if(row){row.role=e.role;render();}return;}
+ if(e.evt==="speakerAssigned"&&state.active===e.meeting){const row=state.rows.find(t=>t.id===e.turn);if(row){releaseReviewClip(row.ms);row.role=e.role;render();}return;}
  if(e.evt==="questionReady"){const row=state.rows.find(t=>t.id===e.turn);if(row)row.question=true;if(state.page==="live")render();return;}
  if(e.evt==="practiceProgress"){status(e.message);return;}
  if(e.evt==="probe"){note(e.message);return;}
- if(e.evt==="coreLost"){if(state.offlineRun)return;state.active="";status(T("場次服務已停止"));note(T("可到回顧頁重新讀取已保存資料"));render();return;}
+ if(e.evt==="coreLost"){if(state.offlineRun)return;clearReviewAudio();state.active="";state.sessionProfile=null;status(T("場次服務已停止"));note(T("可到回顧頁重新讀取已保存資料"));render();return;}
  if(e.evt==="warning"){note([state.notice,e.message].filter(Boolean).slice(-2).join("\n").slice(-550));return;}
+ if(e.evt==="audio"&&e.type==="reviewAudio"){reviewAudio(e);return;}
  if(e.evt==="audio"&&e.type==="speechActivity"){
   if(e.meeting&&e.meeting!==state.active)return;
   state.speaking??={};state.speaking[e.role]=e.active;
@@ -578,9 +669,9 @@ window.desk.onEvent(e=>{
   if($("overlap-note"))$("overlap-note").hidden=!(state.speaking.interviewer&&state.speaking.candidate);
   return;
  }
- if(e.evt==="audio"){if((e.type==="partial"||e.type==="captionEnd")&&e.role==="interviewer"){state.partial={...e,quickAnswer:e.type==="captionEnd"?quickAnswer(e.text,state.resume):""};if(state.page==="live")render();return;}if(e.type==="level"){state.rms[e.role]=e.rms;if($(e.role))$(e.role).value=e.rms;}if(e.type==="ready")status(T("正在收音"));if(e.type==="warning"||e.type==="error")note(e.message);return;}
+ if(e.evt==="audio"){if((e.type==="partial"||e.type==="captionEnd")&&e.role==="interviewer"){state.partial={...e,quickAnswer:e.type==="captionEnd"?quickAnswer(e.text,state.sessionProfile?.resume??state.resume,state.sessionProfile?.cards):""};if(state.page==="live")render();return;}if(e.type==="level"){state.rms[e.role]=e.rms;if($(e.role))$(e.role).value=e.rms;}if(e.type==="ready")status(T("正在收音"));if(e.type==="warning"||e.type==="error")note(e.message);return;}
  if(e.evt==="audioClosed"){state.speaking={};if($("overlap-note"))$("overlap-note").hidden=true;status(T("收音已停止，可結束並保存"));return;}
- if(e.evt==="segment"){if(e.role==="interviewer"&&state.partial?.ms<=e.ms)state.partial=null;state.rows.push({id:e.turn,role:e.role,ms:e.ms,text:e.text,lang:e.lang,quickAnswer:e.role==="interviewer"?quickAnswer(e.text,state.resume):"",translation:"",answer:""});}
+ if(e.evt==="segment"){if(e.role==="interviewer"&&state.partial?.ms<=e.ms)state.partial=null;state.rows.push({id:e.turn,role:e.role,ms:e.ms,text:e.text,lang:e.lang,reviewUrl:e.role==="unknown"?reviewClips.get(e.ms):null,quickAnswer:e.role==="interviewer"?quickAnswer(e.text,state.sessionProfile?.resume??state.resume,state.sessionProfile?.cards):"",translation:"",answer:""});}
  else {const r=state.rows.find(t=>t.id===e.turn);if(!r)return;
    if(e.evt==="translation")r.translation=e.text;
    if(e.evt==="translationUnavailable")r.translationError=e.message;
@@ -594,6 +685,26 @@ window.desk.onEvent(e=>{
    if(e.evt==="answerCancelled")r.answer="";
  }
  if(state.page==="live")render();
-});
+}
+window.desk.onEvent(e=>{if(restoring&&e.meeting){earlyEvents.push(e);return;}receiveDeskEvent(e);});
 render();
-(async()=>{try{selfSession=await call("selfLoad");state.config=await call("config");state.devices=await call("devices");status(T("就緒"));}catch(e){note(e.message);}render();})();
+(async()=>{
+ let snapshot=null;
+ try{
+   state.config=await call("config");
+   snapshot=await call("liveSnapshot");
+   if(snapshot?.id&&!state.active){
+     state.sessionProfile=Object.freeze(snapshot.profile);state.active=snapshot.id;
+     state.windowHidden=snapshot.windowHidden;
+     state.shared=snapshot.shared;state.demo=snapshot.demo;state.transcriptOnly=snapshot.transcriptOnly;
+     state.textSequence=0;state.cueHistory=[];resetReadingFollow();
+     for(const e of snapshot.events)receiveDeskEvent(e);
+     state.page="live";status(bi("已接回面試","Interview restored"));
+   }
+ }catch(e){note(e.message);}finally{
+   restoring=false;
+   for(const e of earlyEvents.splice(0))if(!snapshot||e.meeting!==snapshot.id||e.screenSeq>snapshot.seq)receiveDeskEvent(e);
+   render();
+ }
+ try{selfSession=await call("selfLoad");state.devices=await call("devices");if(!state.active)status(T("就緒"));}catch(e){note(e.message);}render();
+})();

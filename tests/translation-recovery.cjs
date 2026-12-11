@@ -7,7 +7,11 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   const [system,user]=JSON.parse(raw).messages;
   if(!recovering&&user.content.includes('SLOW') || slowAnswers&&!system.content.startsWith('Translate'))return;
   res.writeHead(200,{'Content-Type':'text/event-stream'});
-  res.end('data: '+JSON.stringify({choices:[{delta:{content:'Synthetic translation.'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+  const content=user.content.includes('2.5')?'量測耗時 25 毫秒。':
+   user.content.includes('1,200')?'共 1200 個樣本。':
+   user.content.includes('BAD_EN')?'This is an untranslated sentence.':
+   user.content.includes('BAD_NOTE')?'The second hearing says「請再說一次」。':'合成譯文。';
+  res.end('data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
  });await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const env={...process.env,INTERVU_DATA:fs.mkdtempSync(path.join(os.tmpdir(),'intervu-translation-'))};delete env.OPENAI_API_KEY;
  const core=spawn(path.resolve(process.argv[2]),[],{env,windowsHide:true,stdio:['pipe','pipe','pipe']});core.stderr.resume();
@@ -24,7 +28,8 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   await wait(()=>events.some(e=>e.evt==='translation'&&e.turn===b));
   const c=await segment('candidate','New answer.',200);
   await wait(()=>events.some(e=>e.evt==='translation'&&e.turn===c));
-  assert.ok(events.some(e=>e.evt==='translationUnavailable'&&e.turn===a));
+  // Cancellation of the old socket and completion of the new translation are independent events.
+  await wait(()=>events.some(e=>e.evt==='translationUnavailable'&&e.turn===a));
   const d=await segment('candidate','SLOW timeout',300);
   await wait(()=>events.some(e=>e.evt==='translationUnavailable'&&e.turn===d));
   await segment('candidate','SLOW at finish',400);
@@ -34,10 +39,18 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
   recovering=true;
   await request('retryTranslation',{meeting,turn:a});
   const retried=(await request('get',{meeting})).turns[0];
-  assert.equal(retried.translation,'Synthetic translation.');assert.equal(retried.translationStatus,'completed');
+  assert.equal(retried.translation,'合成譯文。');assert.equal(retried.translationStatus,'completed');
+  const numeric=await request('start',{title:'Synthetic translation validation',resume:'Synthetic',job:'Synthetic',realtime:true});
+  for(const [i,text,status] of [[0,'The delay was 2.5 milliseconds.','failed'],[1,'We used 1,200 samples.','completed'],[2,'BAD_EN','failed'],[3,'BAD_NOTE','failed']]){
+   const turn=await request('segment',{meeting:numeric,role:'candidate',lang:'en',ms:i*500,text});
+   await wait(()=>events.some(e=>e.turn===turn&&(e.evt==='translation'||e.evt==='translationUnavailable')));
+   const row=(await request('get',{meeting:numeric})).turns.find(t=>t.id===turn);
+   assert.equal(row.translationStatus,status);if(status==='failed')assert.equal(row.translation,'');
+  }
+  await request('finish',{meeting:numeric});
 
   // Model output is deliberately held open during finish to check cancellation while running and queued.
-  const next=await request('start',{resume:'Synthetic',job:'Synthetic',desktopQuestions:true});
+  const next=await request('start',{resume:'The tenant signed the lease.',job:'Synthetic',desktopQuestions:true});
   const qs=[];
   for(let i=0;i<3;i++){
    const ms=1000*i,text='How did you check the sample?';
@@ -63,12 +76,19 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
    assert.equal(await mark(item,'sent'),true);
    await request('suggestTurn',{...item,question:item.text});
   }
+  const directText='Who signed the lease?';
+  const directTurn=await request('segment',{meeting:next,role:'interviewer',lang:'en',ms:3500,text:directText});
+  const direct={meeting:next,questionId:directTurn,revision:1,attempt:1,turn:directTurn,sourceTurns:[directTurn],text:directText,ms:3500,end:3700};
+  await mark(direct,'sent');await request('suggestTurn',{...direct,question:directText});
+  const immediate=await request('get',{meeting:next});
+  assert.equal(immediate.questions.find(q=>q.questionId===directTurn).answer,'The tenant signed the lease.',
+   'a grounded local fact must bypass the blocked model slots');
   const gap={meeting:next,role:'interviewer',ms:2100,end:2300,reason:'asr_backlog'};
   await request('captureGap',gap);await request('captureGap',gap);
   const stopped=Date.now();await request('finish',{meeting:next});assert.ok(Date.now()-stopped<3000,'finish must cancel running and queued answers');
   const replay=await request('get',{meeting:next});
-  assert.equal(replay.questions.length,4);
-  assert.ok(replay.questions.every(x=>x.status==='interrupted'));
+  assert.equal(replay.questions.length,5);
+  assert.ok(replay.questions.filter(x=>x.questionId!==directTurn).every(x=>x.status==='interrupted'));
   assert.deepEqual(replay.questions.find(x=>x.revision===2).sourceTurns,correction.sourceTurns);
   assert.equal(replay.gaps.length,1);assert.equal(replay.gaps[0].reason,'asr_backlog');
   await request('deleteMeeting',{meeting:next});await request('deleteMeeting',{meeting:next});

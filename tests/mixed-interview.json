@@ -1,0 +1,14 @@
+{
+  "title": "Edge AI · 中英混語八輪",
+  "job": "Edge AI validation engineer. Explain measurement, camera validation, release and recovery decisions in English.",
+  "rounds": [
+    {"lead":"關於第一個測試，","question":"What was the measured median latency?","evidence":"The measured median latency was 25 ms.","answer":"I measured the time on the bench."},
+    {"lead":"我想追問，","question":"How did you test the camera?","evidence":"I tested the camera with recorded video in the lab.","answer":"I replayed the camera recordings and checked the output frame by frame."},
+    {"lead":"等一下，我改問，","question":"Who approved the release?","evidence":"The service owner approved the release.","answer":"The service owner reviewed the results.","interrupt":true},
+    {"lead":"換個角度，","question":"What did you use as the baseline?","evidence":"My baseline was the CPU implementation.","answer":"I compared the output with the CPU baseline."},
+    {"lead":"就剛才的驗證，","question":"How many test clips were in the validation set?","evidence":"The validation set contained 16 video clips.","answer":"I used the same clips for each run."},
+    {"lead":"先談速度，等一下，我改問，","question":"Where did you store the logs?","evidence":"I stored the logs on the test device.","answer":"I kept the logs locally for review."},
+    {"lead":"那如果測試失敗，","question":"What was your rollback plan?","evidence":"My rollback plan was to restore the previous model.","answer":"I kept the previous model ready for recovery."},
+    {"lead":"最後想確認，","question":"Did the measurements establish the cause of the delay?","evidence":"The measurements did not establish the cause of the delay.","answer":"The measurements alone did not establish causality."}
+  ]
+}

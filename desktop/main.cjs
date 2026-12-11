@@ -34,7 +34,22 @@ function offlineWork(p,perform){
 const modelPath=path.join(runtime,"models","whisper-base");
 let win,core,active=null,capture=null,probe=null,nextId=0,starting=false,ending=false,hints=null;
 const pending=new Map();
-function send(data){if(win&&!win.isDestroyed())win.webContents.send("desk-event",data);}
+let liveScreen=null,opening=null,closing=null;
+function send(data){
+  if(liveScreen&&data.meeting===active&&active===liveScreen.id){
+    data={...data,screenSeq:++liveScreen.seq};
+    let key;
+    if(data.evt==="audio"){
+      if(data.type==="ready"||data.type==="speechActivity")key=data.type+":"+(data.role||"");
+    }else if(data.evt==="realtimeCue"){
+      key="cue:"+data.revision+":"+((data.status==="error"||data.status==="interrupted")?"end":"text");
+    }else if(["segment","questionReady","questionStatus","speakerAssigned","answerStart","answer","answerCancelled","translation","translationUnavailable","realtimeUsage","audioClosed"].includes(data.evt)){
+      key=data.evt+":"+(data.turn??"");
+    }
+    if(key)liveScreen.events.set(key,data);
+  }
+  if(win&&!win.isDestroyed())win.webContents.send("desk-event",data);
+}
 function workerEnv(overrides){
   const env={...process.env,...overrides};
   // Only the main-process Realtime connection needs this optional credential.
@@ -55,7 +70,7 @@ function engine(){
   });
   child.stderr.resume();
   function lost(){if(core!==child)return;core=null;for(const p of pending.values())p.reject(Error("場次服務中斷，請重開應用程式查看已保存紀錄。"));pending.clear();
-    hints?.close();hints=null;if(capture)capture.stdin.end("\n");active=null;send({evt:"coreLost"});}
+    hints?.close();hints=null;if(capture)capture.stdin.end("\n");active=null;liveScreen=null;send({evt:"coreLost"});}
   child.once("error",lost);child.once("exit",lost);child.stdin.on("error",()=>{});
 }
 function request(op,args={}){
@@ -137,6 +152,8 @@ async function start(p){
     }
     id=await request("start",{transcriptOnly,resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,title:p.title,realtime:!!stream,desktopQuestions:true});
     active=id;hints=stream;
+    const cards=Array.isArray(p.cards)&&!transcriptOnly?p.cards.slice(0,50).filter(c=>typeof c?.quote==="string"&&c.quote.length<=240&&p.resume.includes(c.quote)&&typeof c.question==="string"&&c.question.length<=250):[];
+    liveScreen={id,seq:0,events:new Map(),profile:{resume:transcriptOnly?"":p.resume,job:transcriptOnly?"":p.job,cards},shared,demo:!!p.demo,transcriptOnly};
     captureOrigin=null;
     if(connectionError)send({evt:"warning",meeting:id,message:connectionError+" · 逐字稿將繼續記錄，可從問題重試 / Transcript remains active; retry from the question."});
     const args=p.demo?["fixture","--fixture",path.join(content,"sample","turns.json")]:["live","--mic",String(p.mic),"--loop",String(p.loop)];
@@ -211,12 +228,12 @@ async function start(p){
       questions.close();if(capture===run.child)capture=null;send({evt:"audioClosed",meeting:id});
     });
     return id;
-  }catch(err){stream?.close();if(id&&active===id){await request("finish",{meeting:id});active=null;hints=null;}throw err;}
+  }catch(err){stream?.close();if(id&&active===id){await request("finish",{meeting:id});active=null;liveScreen=null;hints=null;}throw err;}
   finally{starting=false;}
 }
 async function stop(){
   if(!active||ending)throw Error("沒有可結束的面試");ending=true;const id=active;
-  try{hints?.close();hints=null;await questionSession?.close();if(capture){const c=capture;c.stdin.end("\n");await c.completion;}await request("finish",{meeting:id});active=null;return id;}
+  try{hints?.close();hints=null;await questionSession?.close();if(capture){const c=capture;c.stdin.end("\n");await c.completion;}await request("finish",{meeting:id});active=null;liveScreen=null;return id;}
   finally{manualQuestion=null;questionSession=null;ending=false;}
 }
 async function dispatch(op,p){
@@ -324,12 +341,26 @@ async function dispatch(op,p){
       if(!active||ending||active!==p.meeting||!manualQuestion)throw Error("Interview no longer active.");
       await manualQuestion(p.turn,p.edited);return true;
     case "cueVisible":
-      if(p.meeting!==active||captureOrigin===null||ending)return false;
+      if(p.meeting!==active||captureOrigin===null||ending||!win?.isVisible()||win.isMinimized())return false;
       return request("cueVisible",{meeting:active,questionId:p.questionId,revision:p.revision,attempt:p.attempt,
         ms:Math.round(performance.now()-captureOrigin)});
     case "sample":return JSON.parse(fs.readFileSync(path.join(content,"sample","profile.json"),"utf8"));
-    case "start":return start(p);
-    case "stop":return stop();
+    case "start":{
+      if(opening||closing)throw Error("Interview transition in progress.");
+      opening=start(p);
+      try{return await opening;}finally{opening=null;}
+    }
+    case "stop":{
+      if(closing)return closing;
+      closing=stop();
+      try{return await closing;}finally{closing=null;}
+    }
+    case "liveSnapshot":{
+      if(opening)await opening.catch(()=>{});
+      if(closing)await closing.catch(()=>{});
+      if(!active||!liveScreen)return null;
+      return {...liveScreen,windowHidden:!win.isVisible()||win.isMinimized(),events:[...liveScreen.events.values()].sort((a,b)=>a.screenSeq-b.screenSeq)};
+    }
     case "rehearse":{
       if(active||starting||ending||probe||practicing)throw Error("請先完成目前場次");
       practicing=true;
@@ -339,7 +370,13 @@ async function dispatch(op,p){
         return await rehearsal.run({root:practiceDir(),resume:p.resume,job:p.job,title:p.title,model:cfg.model,request:practiceRequest,audio,modelPath,progress:message=>send({evt:"practiceProgress",message})});
       }finally{practicing=false;}
     }
-    case "history":return [...await rehearsal.history(practiceDir()),...await request("history")];
+    case "history":{
+      let damaged=0;
+      const result=await Promise.allSettled([rehearsal.history(practiceDir(),()=>damaged++),request("history")]);
+      if(result.every(r=>r.status==="rejected"))throw Error("歷史資料暫時無法讀取 / History unavailable.");
+      if(damaged||result.some(r=>r.status==="rejected"))send({evt:"warning",message:"部分歷史索引無法讀取，已載入可用場次。 / Some history indexes could not be read; available sessions were loaded."});
+      return rehearsal.sortHistory(result.flatMap(r=>r.status==="fulfilled"?r.value:[]));
+    }
     case "get":return getMeeting(p.id);
     case "retryTranslation":
       if(active||starting||ending||practicing)throw Error("請先結束本場 / Finish the current session.");
@@ -366,15 +403,11 @@ async function dispatch(op,p){
     }
     case "summary":if(active)throw Error("請先保存面試");if((await getMeeting(p.id)).meeting.mode!=="transcript")await applyConfig(config());return request("summary",{meeting:p.id});
     case "export":{
-      const {meeting,turns,gaps=[]}=await getMeeting(p.id);
-      const en=p.locale==="en";
-      const out=await dialog.showSaveDialog(win,{defaultPath:"intervu-"+meeting.id.slice(0,8)+".md",filters:[{name:"Markdown",extensions:["md"]}]});
+      const doc=await getMeeting(p.id);
+      const exporter=require("./replay-export.cjs");
+      const out=await dialog.showSaveDialog(win,{defaultPath:exporter.filename(doc.meeting),filters:[{name:"Markdown",extensions:["md"]}]});
       if(out.canceled)return false;
-      const stamp=n=>new Date(n).toISOString().slice(11,19);
-      const text=turns.map(t=>"["+stamp(t.ms)+"] "+(t.role==="unknown"?(en?"Unassigned speaker":"說話者待確認"):t.role==="candidate"?(["offline","practice"].includes(meeting.kind)?(en?"Simulated candidate":"模擬應試者"):(en?"Me":"我")):(en?"Interviewer":"面試官"))+"　"+t.text+(t.translation?"\n\n"+t.translation:"")+(["offline","practice"].includes(meeting.kind)&&t.answer?"\n\n回答建議　"+t.answer+(t.sources||[]).map(s=>"\n\n> 履歷原文　"+s.quote).join(""):"")).join("\n\n");
-      const missing=gaps.length?(en?"\n\n## Capture gaps\n\n":"\n\n## 收音缺口\n\n")+gaps.map(g=>
-        `- [${stamp(g.ms)}–${stamp(g.end)}] ${g.role} · ${g.reason}`).join("\n"):"";
-      fs.writeFileSync(out.filePath,"\uFEFF# "+meeting.title+(en?"\n\n## Transcript\n\n":"\n\n## 逐字稿\n\n")+text+missing+(en?"\n\n## Summary\n\n":"\n\n## 摘要\n\n")+(en&&meeting.coach?[meeting.coach.quote,meeting.coach.reasonEn,meeting.coach.drillEn].join("\n"):meeting.summary)+require("./self-practice.cjs").scoreMarkdown(meeting.score,en)+require("./practice-review.cjs").markdown(meeting,en),"utf8");return true;
+      fs.writeFileSync(out.filePath,"\uFEFF"+exporter.markdown(doc,p.locale==="en",p.sections||{}),"utf8");return true;
     }
     default:throw Error("未知操作");
   }
@@ -388,6 +421,7 @@ app.whenReady().then(()=>{
   win.webContents.on("did-start-navigation",(_event,_url,inPlace,isMain)=>{if(isMain&&!inPlace&&offlineSession){offlineSession=null;practicing=false;}});
   win.webContents.on("render-process-gone",()=>{if(offlineSession){offlineSession=null;practicing=false;}});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));
+  for(const event of ["show","restore","hide","minimize"])win.on(event,()=>send({evt:"windowVisibility",hidden:event==="hide"||event==="minimize"}));
   win.webContents.on("will-navigate",e=>e.preventDefault());
   win.on("close",e=>{if(active||starting||ending||practicing){e.preventDefault();send({evt:"warning",message:practicing?"演練完成後即可關閉視窗。":"請先按「結束並保存」，再關閉視窗。"});}});
   const query={};

@@ -18,7 +18,8 @@ async function main(){
     if(op==="benchPaint"){report("paint",{cue:p});return true;}
     if(op==="config")return cfg;
     if(op==="devices")return [];
-    if(op==="selfLoad")return null;
+    if(op==="selfLoad"||op==="liveSnapshot")return null;
+    if(op==="cueVisible")return win.isVisible()&&!win.isMinimized();
     throw Error("Unexpected operation in an offline paint fixture: "+op);
   });
   await win.loadFile(path.resolve(__dirname,"../desktop/index.html"));
@@ -34,11 +35,11 @@ async function main(){
         if(document.visibilityState!=="visible")throw Error("Expected a foreground paint window");
         window.paintWrites=new Set();
         document.addEventListener("desk-cue-visible",event=>{
-          const current=state.realtimeCue;
-          if(!current||current.revision!==event.detail.revision||!event.target.checkVisibility())return;
+          const current=event.detail;
+          if(!event.target.checkVisibility())return;
           const p=window.desk.invoke("benchPaint",{revision:current.revision,turn:current.turn,questionId:current.questionId,
             questionRevision:current.questionRevision,sourceTurns:current.sourceTurns,text:event.target.innerText,
-            rendererVisibleAt:event.detail.at});
+            slot:current.slot,rendererVisibleAt:event.detail.at});
           window.paintWrites.add(p);p.finally(()=>window.paintWrites.delete(p));
         });
       })()`);

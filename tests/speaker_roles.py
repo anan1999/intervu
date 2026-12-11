@@ -23,7 +23,8 @@ if __name__ == "__main__":
     a,b = read(held_a),read(held_b)
     size = min(len(a),len(b))
     for label, pcm in [("candidate",a), ("interviewer",b), ("unknown",np.r_[a,b]),
-                       ("unknown",(a[:size]+b[:size])*.5), ("unknown",a[:5000]),
+                       *(("unknown",(loud[:size]+soft[:size]*10**(db/20))*.5)
+                         for loud,soft in [(a,b),(b,a)] for db in [0,-3,-6,-9,-12]), ("unknown",a[:5000]),
                        ("unknown",np.zeros(40000,dtype=np.float32))]:
         actual=matcher.role(pcm, refs)
         assert actual == label,(actual,label)

@@ -57,15 +57,31 @@ async function remove(root,id){
  // The exact UUID directory contains this saved rehearsal's replay and clips.
  await fs.rm(target,{recursive:true});
 }
-async function history(root){
+async function history(root,onDamaged=()=>{}){
  let dirs;
  try{dirs=await fs.readdir(root,{withFileTypes:true});}catch(e){if(e.code==="ENOENT")return [];throw e;}
  const list=[];
  for(const d of dirs.filter(d=>d.isDirectory()&&idPattern.test(d.name))){
-   const index=JSON.parse(await fs.readFile(path.join(root,d.name,"index.json"),"utf8"));
-   list.push(index);
+   const expected="practice:"+d.name;
+   const usable=o=>o?.id===expected && typeof o.title==="string" && typeof o.status==="string";
+   try{
+     const index=JSON.parse(await fs.readFile(path.join(root,d.name,"index.json"),"utf8"));
+     if(!usable(index))throw Error("Invalid practice index");
+     list.push(index);
+   }catch{
+     onDamaged(expected);
+     // Recover the listing without touching a damaged file, even on read-only media.
+     try{
+       const {meeting}=JSON.parse(await fs.readFile(path.join(root,d.name,"replay.json"),"utf8"));
+       if(usable(meeting)){const {id,title,at,status,kind}=meeting;list.push({id,title,at,status,kind});}
+     }catch{/* A single unreadable session must not hide other sessions. */}
+   }
  }
- return list.sort((a,b)=>b.at.localeCompare(a.at));
+ return sortHistory(list);
+}
+function sortHistory(rows){
+ const time=r=>Number.isFinite(Date.parse(r.at))?Date.parse(r.at):-Infinity;
+ return rows.sort((a,b)=>time(b)-time(a));
 }
 async function run({root,resume,job,title,model,request,audio,modelPath,progress}){
  if(typeof resume!=="string"||typeof job!=="string"||!resume.trim()||!job.trim()||resume.length>100000||job.length>100000)throw Error("請先匯入履歷並選擇職缺，各限十萬字元。");
@@ -124,4 +140,4 @@ async function run({root,resume,job,title,model,request,audio,modelPath,progress
    throw error;
  }
 }
-module.exports={run,read,history,folderFor,synthesize,remove};
+module.exports={run,read,history,sortHistory,folderFor,synthesize,remove};

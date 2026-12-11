@@ -27,16 +27,15 @@ string Str(JsonElement e,string name,string fallback="")=>e.TryGetProperty(name,
 bool Question(string text)=>QuestionDetector.IsQuestion(text)||text.TrimEnd().EndsWith('？')||text.TrimEnd().EndsWith('?')
     ||InterviewIntent.ChineseQuestion(text)||Regex.IsMatch(text.Trim(),@"^(為什麼|为什么|怎麼|如何|為何|請說明|請分享|可以談|why\b|how so\b|what else\b|give an example\b)",RegexOptions.IgnoreCase);
 void Warn(string id,long turn,string task,Exception e)=>Emit(new{evt="warning",meeting=id,turn,task,message=e.Message});
-async Task<bool> Translate(LanguageModel model,string id,long turn,string role,string lang,string text,string alternative,bool latestOnly)
+async Task<bool> Translate(LanguageModel model,string id,long turn,string role,string lang,string text,bool latestOnly)
 {
     using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
     if(latestOnly)lock(translationSync){if(liveTranslations.TryGetValue(role,out var previous))previous.Cancel();liveTranslations[role]=cancel;}
     var entered=false;
     try{
         await translationGate.WaitAsync(cancel.Token);entered=true;
-        var target=lang=="zh"?"natural English":"Traditional Chinese (Taiwan, 繁體中文)";
-        var input=string.IsNullOrWhiteSpace(alternative)||alternative.Equals(text,StringComparison.OrdinalIgnoreCase)?text:JsonSerializer.Serialize(new{transcript=text,secondHearing=alternative});
-        var t=await model.Ask("Translate the user's utterance into "+target+". Return only the translation. Preserve names, numbers and questions. Never answer the question. If given two ASR hypotheses for the same utterance, resolve likely homophones using both. Preserve negation, quantities, units and direction of change; if genuinely ambiguous, flag the unclear word.",input,384,cancel.Token);
+        var meeting=store.Get(id);
+        var t=await LiveTranslation.Render(model,text,lang=="zh",meeting.Resume+"\n"+meeting.Job,cancel.Token);
         cancel.Token.ThrowIfCancellationRequested();
         if(string.IsNullOrWhiteSpace(t))throw new InvalidOperationException("Empty translation.");
         store.Translate(turn,t);Emit(new{evt="translation",meeting=id,turn,text=t});return true;
@@ -45,20 +44,24 @@ async Task<bool> Translate(LanguageModel model,string id,long turn,string role,s
     finally{if(entered)translationGate.Release();if(latestOnly)lock(translationSync){if(liveTranslations.GetValueOrDefault(role)==cancel)liveTranslations.Remove(role);}}
 }
 void QuestionEvent(string meeting,InterviewQuestion q,string status)=>Emit(new{evt="questionStatus",meeting,q.QuestionId,q.Revision,q.Attempt,q.Turn,status});
-async Task Suggest(LanguageModel model,string id,long turn,string question,string alternative,CancellationToken ct,InterviewQuestion? tracked=null)
+async Task Suggest(LanguageModel model,string id,long turn,string question,string alternative,CancellationToken ct,InterviewQuestion? tracked=null,bool contextPending=false)
 {
     bool entered=false;
     try{
-        await answerSlots.WaitAsync(ct);entered=true;
         var meeting=store.Get(id);var turns=store.Turns(id);
+        var reply=contextPending?new VerifiedReply("Could you clarify which part of my last answer you'd like me to expand on?",[],"none"):GroundedReply.Direct(meeting.Resume,question);
+        if(reply==null){await answerSlots.WaitAsync(ct);entered=true;turns=store.Turns(id);}
         var cutoff=tracked?.End??turns.Single(t=>t.Id==turn).EndMs;
-        var recent=turns.Where(t=>t.EndMs<=cutoff).TakeLast(10).ToList();
+        var onset=tracked?.Ms??turns.Single(t=>t.Id==turn).Ms;
+        var recent=turns.Where(t=>t.EndMs<=cutoff && (t.Role!="candidate" || t.Ms<=onset)).TakeLast(10).ToList();
+        var preceding=recent.LastOrDefault(t=>t.Id!=turn && t.Ms<=onset);
+        var lastCandidate=preceding?.Role=="candidate" && onset-preceding.EndMs<30000 ? preceding.Text : "";
         var context=string.Join("\n",recent.Select(t=>$"{t.Role}: {t.Text}"));
         var lookup=question+"\n"+string.Join(' ',recent.TakeLast(4).Select(t=>t.Text));
         var resume=DocumentContextSelector.Select([new SessionDocument("resume",meeting.Resume)],lookup,3200);
         var jd=DocumentContextSelector.Select([new SessionDocument("job",meeting.Job)],lookup,1600);
         Emit(new{evt="answerStart",meeting=id,turn,questionId=tracked?.QuestionId,revision=tracked?.Revision,attempt=tracked?.Attempt,evidence=string.Join("\n",resume.Select(x=>x.Text))});
-        var reply=await GroundedReply.Create(model,meeting.Resume,resume.Select(x=>x.Text).ToArray(),string.Join("\n",jd.Select(x=>x.Text)),context+(alternative.Length>0?"\nSecond ASR hypothesis for the current question: "+alternative:""),question,ct);
+        reply??=await GroundedReply.Create(model,meeting.Resume,resume.Select(x=>x.Text).ToArray(),string.Join("\n",jd.Select(x=>x.Text)),context+(alternative.Length>0?"\nSecond ASR hypothesis for the current question: "+alternative:""),question,ct,tryDirect:false,lastCandidate:lastCandidate);
         ct.ThrowIfCancellationRequested();
         if(store.Answer(id,turn,reply.Text,reply.Sources,tracked)){
             Emit(new{evt="answer",meeting=id,turn,questionId=tracked?.QuestionId,revision=tracked?.Revision,attempt=tracked?.Attempt,text=reply.Text,sources=reply.Sources});
@@ -72,17 +75,22 @@ async Task Suggest(LanguageModel model,string id,long turn,string question,strin
         Warn(id,turn,"answer",e);
     }finally{if(entered)answerSlots.Release();}
 }
-async Task<string> Summarize(string id)
+async Task<string> Summarize(string id,LanguageModel? model)
 {
     bool local=store.Get(id).Mode=="transcript";
-    var model=local?null:llm??throw new Exception("請設定文字模型");var rows=store.Turns(id);
+    if(local)model=null;
+    var rows=store.Turns(id);
     var gaps=store.Gaps(id);
     if(!local && rows.Count==0 && gaps.Count==0)throw new Exception("本場沒有逐字稿可摘要");
     var sections=new List<string>();var usedFallback=false;
     foreach(var batch in rows.Chunk(14))
     {
         var evidence=batch.Select(t=>new{t.Id,t.Role,t.Text});
-        var selection=model==null?"[]":await model.Ask("Select the most important statements in this interview. Return only a JSON array of at most four INTEGER ids already in the input. Select substantive questions and actual candidate statements. No prose or invented answers.","Transcript: "+JsonSerializer.Serialize(evidence),120,CancellationToken.None);
+        var selection="[]";
+        if(model!=null){
+            try{selection=await model.Ask("Select the most important statements in this interview. Return only a JSON array of at most four INTEGER ids already in the input. Select substantive questions and actual candidate statements. No prose or invented answers.","Transcript: "+JsonSerializer.Serialize(evidence),120,CancellationToken.None);}
+            catch(Exception){model=null;usedFallback=true;}
+        }
         var ids=new HashSet<long>();
         try
         {
@@ -98,8 +106,8 @@ async Task<string> Summarize(string id)
         foreach(var t in batch.Where(t=>ids.Contains(t.Id)))
         {
             var stamp=TimeSpan.FromMilliseconds(t.Ms).ToString(@"hh\:mm\:ss");
-            var excerpt=t.Lang=="zh"||string.IsNullOrWhiteSpace(t.Translation)?t.Text:t.Translation;
-            sections.Add($"• [{stamp}] {(t.Role=="candidate"?"我的實答":t.Role=="interviewer"?"面試官關注":"說話者待確認")}　{excerpt}");
+            sections.Add($"• [{stamp}] {(t.Role=="candidate"?"我的實答":t.Role=="interviewer"?"面試官關注":"說話者待確認")}　{t.Text}");
+            if(!string.IsNullOrWhiteSpace(t.Translation))sections.Add("  譯文 / Translation　"+t.Translation);
         }
     }
     var summary=rows.Count==0?"本場沒有可辨識的發言 / No transcribed speech.":(usedFallback?"面談摘要（含依逐字稿選取的重點）":"面談摘要（AI 選取的重點）")+"\n"+string.Join("\n",sections);
@@ -193,7 +201,7 @@ async Task<object?> Dispatch(JsonElement e)
             if(!desktopQuestions&&!realtimeHints&&role=="interviewer"&&(Question(text)||Question(alternative))){
                 jobs.Add(Suggest(llm!,live,tid,text,alternative,CancellationToken.None));
             }
-            jobs.Add(Translate(llm!,live,tid,role,lang,text,alternative,desktopQuestions||realtimeHints));return tid;
+            jobs.Add(Translate(llm!,live,tid,role,lang,text,desktopQuestions||realtimeHints));return tid;
         case "assignSpeaker":{
             var assigned=Str(e,"speaker");var turnId=e.GetProperty("turn").GetInt64();
             if(live==""||live!=Str(e,"meeting")||assigned is not ("candidate" or "interviewer"))throw new Exception("Invalid speaker assignment");
@@ -215,7 +223,8 @@ async Task<object?> Dispatch(JsonElement e)
                 if(!store.QuestionState(live,tracked))throw new InvalidOperationException("Question no longer current.");
                 dispatched.Add(identity);
             }
-            jobs.Add(Suggest(llm!,live,turnId,q,"",sessionCancellation.Token,tracked));return true;
+            var pending=e.TryGetProperty("contextPending",out var contextPending) && contextPending.ValueKind==JsonValueKind.True;
+            jobs.Add(Suggest(llm!,live,turnId,q,"",sessionCancellation.Token,tracked,pending));return true;
         }
         case "questionState":{
             if(live==""||Str(e,"meeting")!=live)throw new InvalidOperationException("Interview no longer active.");
@@ -243,7 +252,7 @@ async Task<object?> Dispatch(JsonElement e)
             var model=llm??throw new InvalidOperationException("Configure the text model first.");
             if(row.TranslationStatus=="completed")return true;
             store.TranslationStatus(row.Id,"pending");
-            if(!await Translate(model,meeting,row.Id,row.Role,row.Lang,row.Text,"",false))throw new InvalidOperationException("翻譯未完成 / Translation unavailable.");
+            if(!await Translate(model,meeting,row.Id,row.Role,row.Lang,row.Text,false))throw new InvalidOperationException("翻譯未完成 / Translation unavailable.");
             return true;
         }
         case "deleteMeeting":{
@@ -257,16 +266,32 @@ async Task<object?> Dispatch(JsonElement e)
             if(desktopQuestions)sessionCancellation.Cancel();
             lock(translationSync){foreach(var pendingTranslation in liveTranslations.Values.ToArray())pendingTranslation.Cancel();}
             await Task.WhenAll(jobs);store.Finish(sid);jobs.Clear();live="";return sid;
-        case "summary":return await Summarize(Str(e,"meeting"));
         case "history":return store.History();
         case "get":var m=store.Get(Str(e,"meeting"));return new{meeting=m,turns=store.Turns(m.Id),questions=store.Questions(m.Id),gaps=store.Gaps(m.Id)};
         default:throw new Exception("未知操作");
     }
 }
 Emit(new{evt="ready",protocol=1});
+var summaries=new Dictionary<string,Task<string>>();
+async Task ReplySummary(int rid,Task<string> job){
+    try{var value=await job;Emit(new{rid,value});}catch(Exception ex){Emit(new{rid,error=ex.Message});}
+}
 while(await Console.In.ReadLineAsync() is {} line)
 {
     int rid=0;
-    try{using var message=JsonDocument.Parse(line);var e=message.RootElement;rid=e.GetProperty("rid").GetInt32();var value=await Dispatch(e);Emit(new{rid,value});}
+    try{
+        using var message=JsonDocument.Parse(line);var e=message.RootElement;rid=e.GetProperty("rid").GetInt32();
+        if(Str(e,"op")=="summary"){
+            var id=Str(e,"meeting");
+            if(live==id)throw new InvalidOperationException("請先保存面試");
+            foreach(var key in summaries.Where(p=>p.Value.IsCompleted).Select(p=>p.Key).ToList())summaries.Remove(key);
+            if(!summaries.TryGetValue(id,out var job)){
+                var selectedModel=llm;
+                summaries[id]=job=Task.Run(()=>Summarize(id,selectedModel));
+            }
+            _=ReplySummary(rid,job);continue;
+        }
+        var value=await Dispatch(e);Emit(new{rid,value});
+    }
     catch(Exception ex){Emit(new{rid,error=ex.Message});}
 }

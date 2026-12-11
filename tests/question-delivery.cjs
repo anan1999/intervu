@@ -20,7 +20,7 @@ test("noise releases an earlier question; queued ASR holds the decision until it
   await wait(40);
   assert.deepEqual(sent[1].sourceTurns,[1,3]);
   assert.equal(sent[1].revision,2);assert.equal(sent[1].questionId,1);
-  assert.equal(sent[1].ms,100);assert.doesNotMatch(sent[1].text,/latency/);
+  assert.equal(sent[1].ms,800);assert.equal(sent[1].replacedThrough,400);assert.doesNotMatch(sent[1].text,/latency/);
   gate.close();
 });
 test("interviewer activity without an ASR clip also releases a complete question",async()=>{
